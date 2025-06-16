@@ -21,7 +21,7 @@ class BertEncoder:
         self.bert.eval()
         self.tokenizer = BertTokenizer.from_pretrained(bert_path.parent.joinpath("tokenizer"))
         self.use_cls = use_cls
-        self.vocab = {x for x in self.tokenizer.vocab}
+        self.vocab = set(self.tokenizer.vocab)
         self.vocab.add("[SEP]")
 
     def encode(self, uid_str: List[str], batch_size=16):
@@ -52,3 +52,16 @@ class BertEncoder:
             results.append(batch_embeding)
             batch_position += batch_size
         return pd.DataFrame(torch.vstack(results))
+
+
+if __name__ == "__main__":
+
+    encoder = BertEncoder(root_dir.joinpath("data","models", "icbert_240", "final"))
+    res = encoder.encode(
+        [
+            "d_10_T1404 d_10_I82532 d_10_Z7901 d_10_Z86711 d_10_S0628 d_10_I872 d_10_F329 d_10_E669 d_10_Z6834 d_10_Z590 ",
+            "p_09_5122 d_09_57400 d_09_V6441 d_09_78829 d_09_53081 ",
+            "",
+        ],
+    )
+    print(res)
