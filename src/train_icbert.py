@@ -17,7 +17,7 @@ from const import root_dir
 
 hidden_size = 240
 
-model_save_path = root_dir.joinpath("data", "model", f"icbert_{240}")
+model_save_path = root_dir.joinpath("data", "models", f"icbert_{240}")
 vocab_path = root_dir.joinpath("data","datasets","mimic-iv","icd_vocab.csv")
 train_dataset_path = root_dir.joinpath("data", "datasets", "mimic-iv", "train.csv")
 
@@ -53,8 +53,8 @@ data_collator = DataCollatorForLanguageModeling(
 training_args = TrainingArguments(
     output_dir=model_save_path,
     overwrite_output_dir=True,
-    num_train_epochs=100,
-    per_device_train_batch_size=32,
+    num_train_epochs=5,
+    per_device_train_batch_size=48,
     save_steps=0.1,
     save_total_limit=10,
     logging_steps=0.01,
@@ -70,7 +70,6 @@ trainer = Trainer(
 )
 
 tokenizer.save_pretrained(model_save_path.joinpath("tokenizer"))
-
 trainer.train()
 
 model.save_pretrained(model_save_path.joinpath("final"))
