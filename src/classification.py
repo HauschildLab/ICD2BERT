@@ -1,19 +1,13 @@
 # %%
-import os
 import sys
-import warnings
 import pickle
 import itertools
-from pathlib import Path
 import numpy as np
 import pandas as pd
 from tqdm import tqdm
 from sklearn.linear_model import LogisticRegression
-from sklearn.tree import DecisionTreeClassifier
 from sklearn.ensemble import RandomForestClassifier, AdaBoostClassifier
 from sklearn.multioutput import MultiOutputClassifier
-from sklearn.base import BaseEstimator
-from sklearn.exceptions import ConvergenceWarning
 from sklearn.metrics import (
     f1_score,
     accuracy_score,
@@ -23,8 +17,8 @@ from sklearn.metrics import (
     matthews_corrcoef,
 )
 from sklearn.model_selection import train_test_split
+from sklearn.utils import resample
 
-from sklearn.exceptions import ConvergenceWarning
 
 from const import root_dir
 
@@ -252,20 +246,16 @@ def grid_search(
 
 # %%
 if __name__ == "__main__":
-    np.random.seed(0)
-    num_folds = 10
 
     data_dir = root_dir.joinpath("data", "datasets")
     save_dir = root_dir.joinpath("data", "results", "classification_stats")
 
-    dataset_paths_mimic = [
-        path for path in data_dir.iterdir() if "ki_thrust" != path.name
-    ]
-
     encoding_paths_mimic = [
         path
-        for datapath in dataset_paths_mimic
-        for path in datapath.joinpath("encoded").iterdir()
+        for taskpath in data_dir.iterdir()
+        if taskpath.joinpath("encoded").exists()
+        for path in taskpath.joinpath("encoded").iterdir()
+        if "ki_thrust" != taskpath.name
     ]
 
     encoding_paths_ki_thrust = [
@@ -275,16 +265,16 @@ if __name__ == "__main__":
     ]
 
     encoding_paths = encoding_paths_mimic + encoding_paths_ki_thrust
-    # encoding_paths = encoding_paths_ki_thrust + encoding_paths_mimic
+    print(f"{len(encoding_paths)=}")
+    resample_seeds = list(range(10))
 
-    try:
-        array_partition = int(sys.argv[1])
-        print("classification on partition", array_partition)
-    except ValueError as e:
-        print("ARGV DOES NOT CONTAIN NUMBER USING 0 INSTEAD")
-        array_partition = 0
+    if len(sys.argv) == 3:
+        encoding_number = int(sys.argv[1])
+        encoding_paths = [encoding_paths[encoding_number]]
+        resample_seeds = [int(sys.argv[2])]
+        print(f"USING ENCODING: {encoding_paths[0]}\nUSING SEED: {resample_seeds[0]}")
 
-    for encoding_path in np.array(encoding_paths)[array_partition::3]:
+    for encoding_path in encoding_paths:
         print(encoding_path)
         encoding = encoding_path.name
         dataset_name = encoding_path.parent.parent.name
@@ -294,19 +284,18 @@ if __name__ == "__main__":
             encoding_save_dir = encoding_save_dir.joinpath(encoding_path.parent.name)
         encoding_save_dir = encoding_save_dir.joinpath(encoding)
 
-        data_all = pd.read_csv(encoding_path.joinpath("train.csv"))
+        data_train_default = pd.read_csv(encoding_path.joinpath("train.csv"))
+        data_val = pd.read_csv(encoding_path.joinpath("val.csv"))
         data_test = pd.read_csv(encoding_path.joinpath("test.csv"))
 
-        X_cols = [col for col in data_all.columns if encoding in col]
+        X_cols = [col for col in data_train_default.columns if encoding in col]
 
         Y_cols = ["rehospitalization", "mortality"] + list(
             "ABCDEFGHIJKLMNOPQRSTUVXYZ0123456789"
         )
-        Y_cols = [col for col in Y_cols if col in data_all.columns]
+        Y_cols = [col for col in Y_cols if col in data_train_default.columns]
         print(X_cols, Y_cols)
 
-        data_length = len(data_all)
-        fold_length = data_length // num_folds
         results = None
 
         classifiers = {
@@ -331,16 +320,14 @@ if __name__ == "__main__":
             },
         }
 
-        for fold in range(num_folds):
+        for resample_seed in range(resample_seeds):
 
-            train_parts = []
-            if fold != 0:
-                train_parts += [data_all.loc[0 : fold_length * fold]]
-            train_parts += [data_all.loc[fold_length * (fold + 1) :]]
-
-            data_train = pd.concat(train_parts)
-
-            data_val = data_all.loc[fold_length * fold : fold_length * (fold + 1)]
+            data_train = resample(
+                data_train_default,
+                replace=True,
+                n_samples=len(data_train_default),
+                random_state=resample_seed,
+            )
 
             X_train = data_train[X_cols]
             Y_train = data_train[Y_cols]
@@ -365,12 +352,12 @@ if __name__ == "__main__":
                     classifiers[classifier]["param_grid"],
                     encoding,
                 )
-                res["fold"] = fold
+                res["resample_seed"] = resample_seed
 
                 results = pd.concat([results, res])
 
                 classifier_save_dir = encoding_save_dir.joinpath(
-                    "classifiers", classifier, f"fold_{fold}"
+                    "classifiers", classifier, f"resample_seed_{resample_seed}"
                 )
                 classifier_save_dir.mkdir(parents=True, exist_ok=True)
                 for task in ["mortality", "rehospitalization", "future_disease"]:
@@ -379,6 +366,8 @@ if __name__ == "__main__":
                     ) as file:
                         pickle.dump(models[task]["model"], file)
 
-            results.to_csv(encoding_save_dir.joinpath("stats.csv"))
+            results.to_csv(
+                encoding_save_dir.joinpath(f"stats_resample_seed_{resample_seed}.csv")
+            )
         # break
 # %%
