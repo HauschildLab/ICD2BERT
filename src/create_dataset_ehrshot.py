@@ -5,7 +5,9 @@ import pickle
 
 data_path = root_dir.joinpath("data", "EHRSHOT_ASSETS", "data", "ehrshot.csv")
 data = pd.read_csv(data_path, index_col=0)
-data_icd = data[data["code"].map(lambda code: "ICD" in code.upper())]
+data["start"] = pd.to_datetime(data["start"])
+data["end"] = pd.to_datetime(data["end"])
+data_icd = data[data["code"].map(lambda code: "ICD" in code.upper())].copy()
 
 mimic_vocab_path = root_dir.joinpath("data", "datasets", "mimic_iv_2.2", "vocab.csv")
 mimic_vocab = pd.read_csv(mimic_vocab_path, header=None)
@@ -37,26 +39,58 @@ def ehrshot_to_mimic_code(code: str):
     return ""
 
 
-data_icd_mapped = data_icd.copy()
-
-data_icd_mapped["mimic_code"] = data_icd_mapped["code"].map(
-    lambda code: ehrshot_to_mimic_code(code)
-)
+data_icd["mimic_code"] = data_icd["code"].map(lambda code: ehrshot_to_mimic_code(code))
 
 
 # %%
 
-should_be_done = data_icd_mapped["code"].map(lambda code: "ICD10PCS" in code)
-is_done = data_icd_mapped["mimic_code"] != ""
+should_be_done = data_icd["code"].map(lambda code: "ICD10PCS" in code)
+is_done = data_icd["mimic_code"] != ""
 
-data_missing = data_icd_mapped[should_be_done & ~is_done]
+data_missing = data_icd[should_be_done & ~is_done]
 data_missing
 
 # %%
 code_types = data_icd["code"].map(lambda code: code.split("/")[0]).unique()
 code_types
 
-data_rem = data_icd_mapped[
-    data_icd_mapped["code"].map(lambda code: code_types[2] in code)
-]
+data_rem = data_icd[data_icd["code"].map(lambda code: code_types[2] in code)]
 data_rem
+
+data_icd = data_icd[is_done]
+# %%
+
+task = "guo_icu"
+
+task_label_path = root_dir.joinpath(
+    "data", "EHRSHOT_ASSETS", "benchmark", task, "labeled_patients.csv"
+)
+
+task_labels = pd.read_csv(task_label_path)
+task_labels["prediction_time"] = pd.to_datetime(task_labels["prediction_time"])
+
+
+for index, row in task_labels.iterrows():
+    # print(index, row)
+    patient_id = row["patient_id"]
+    prediction_time = row["prediction_time"]
+    # print(patient_id, prediction_time)
+
+    relevant_icd_data = (
+        data_icd[
+            (data_icd["patient_id"] == patient_id)
+            & (data_icd["start"] <= prediction_time)
+        ]
+        .sort_values(by="start")
+        .copy()
+    )
+
+    relevant_icd_data.loc[relevant_icd_data["visit_id"].notna(), "mimic_code"] = (
+        relevant_icd_data.loc[relevant_icd_data["visit_id"].notna(), "mimic_code"]
+        + " [SEP]"
+    )
+
+    # print(relevant_icd_data)
+    icd_codes = " ".join(relevant_icd_data["mimic_code"])[:-6].strip()
+
+    task_labels.loc[index, "icd_codes"] = icd_codes
