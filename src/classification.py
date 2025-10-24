@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 from sklearn.linear_model import LogisticRegression
-from sklearn.ensemble import RandomForestClassifier, AdaBoostClassifier
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.multioutput import MultiOutputClassifier
 from sklearn.metrics import (
     f1_score,
@@ -18,7 +18,6 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import train_test_split
 from sklearn.utils import resample
-
 
 from const import root_dir
 
@@ -108,6 +107,8 @@ def grid_search(
     encoding="encoding",
     model_selection_metric: str = "mcc",
 ):
+
+    n_jobs = len(Y_train.columns)
     keys, values = zip(*param_grid.items())
     param_combinations = [dict(zip(keys, v)) for v in itertools.product(*values)]
     results = []
@@ -129,11 +130,13 @@ def grid_search(
     }
 
     for params in tqdm(param_combinations, desc=base_model.__name__ + " " + encoding):
-        single_model = base_model(n_jobs=1, **params)
 
-        model = MultiOutputClassifier(single_model, n_jobs=len(Y_train.columns)).fit(
-            X_train.values, Y_train
-        )
+        if base_model == LogisticRegression:
+            model = MultiOutputClassifier(base_model(**params), n_jobs=n_jobs)
+        else:
+            model = base_model(n_jobs=n_jobs, **params)
+
+        model = model.fit(X_train, Y_train)
 
         _, prob_train = predict(model, X_train.values)
         _, prob_val = predict(model, X_val.values)
@@ -266,13 +269,15 @@ if __name__ == "__main__":
 
     encoding_paths = encoding_paths_mimic + encoding_paths_ki_thrust
     print(f"{len(encoding_paths)=}")
-    resample_seeds = list(range(10))
+    resample_seeds = range(10)
 
     if len(sys.argv) == 3:
         encoding_number = int(sys.argv[1])
         encoding_paths = [encoding_paths[encoding_number]]
         resample_seeds = [int(sys.argv[2])]
         print(f"USING ENCODING: {encoding_paths[0]}\nUSING SEED: {resample_seeds[0]}")
+        print(f"job count = n_jobs")
+        print(f"all multioutput")
 
     for encoding_path in encoding_paths:
         print(encoding_path)
@@ -320,7 +325,7 @@ if __name__ == "__main__":
             },
         }
 
-        for resample_seed in range(resample_seeds):
+        for resample_seed in resample_seeds:
 
             data_train = resample(
                 data_train_default,
