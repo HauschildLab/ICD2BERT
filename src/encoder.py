@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import List
 import pandas as pd
 import numpy as np
+from gensim.models.doc2vec import Doc2Vec
 
 
 class BertEncoder:
@@ -59,6 +60,32 @@ class BertEncoder:
             results.append(batch_embeding)
             batch_position += batch_size
         return pd.DataFrame(torch.vstack(results))
+
+
+class Pat2VecEncoder:
+    def __init__(self, path="", only_d_10=False) -> None:
+        self.pat2vec_model = Doc2Vec.load(path)
+        self.only_d_10 = only_d_10
+
+    def encode(self, uid_str: List[str]):
+        if type(uid_str) == str:
+            uid_str = [uid_str]
+
+        icds = []
+
+        for val in uid_str:
+            codes = val.split(" ")
+            if self.only_d_10:
+                diag_10 = filter(lambda x: "d_10_" in x, codes)
+            else:
+                diag_10 = codes
+            # icd = map(lambda x: x.replace("d_10_", ""), diag_10)
+            icds.append(diag_10)
+
+        embeddings = torch.Tensor(
+            np.array([self.pat2vec_model.infer_vector(val) for val in icds])
+        )
+        return pd.DataFrame(embeddings)
 
 
 class CategoricalEncoder:
