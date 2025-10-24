@@ -40,8 +40,21 @@ for model_name in models:
     print(dataset_names)
 
     for dataset_name in dataset_names:
-        datasets = ["train.csv", "test.csv"]
+        datasets = ["train.csv", "val.csv", "test.csv"]
         for part in datasets:
+
+            savepath = root_dir.joinpath(
+                "data",
+                "datasets",
+                dataset_name,
+                "encoded",
+                "_".join(
+                    model_name.split("_")[: 2 if "ki_thrust" not in model_name else 4]
+                ),
+            )
+
+            if savepath.joinpath(part).exists():
+                continue
 
             datapath = root_dir.joinpath("data", "datasets", dataset_name, part)
             print(datapath)
@@ -56,15 +69,6 @@ for model_name in models:
                 [data, encodings.add_prefix("X_" + model_name + "_")], axis=1
             )
 
-            savepath = root_dir.joinpath(
-                "data",
-                "datasets",
-                dataset_name,
-                "encoded",
-                "_".join(
-                    model_name.split("_")[: 2 if "ki_thrust" not in model_name else 4]
-                ),
-            )
             if not os.path.isdir(savepath):
                 os.makedirs(savepath)
 
