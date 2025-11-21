@@ -7,6 +7,8 @@ from typing import List
 import pandas as pd
 import numpy as np
 from gensim.models.doc2vec import Doc2Vec
+from tqdm import tqdm
+from behrt import Behrt
 
 
 class BertEncoder:
@@ -34,19 +36,163 @@ class BertEncoder:
 
         results = []
 
-        while batch_position < len(uid_str):
-            batch = uid_str[batch_position : batch_position + batch_size]
-            batch = [
-                " ".join(token for token in text.split() if token in self.vocab)
-                for text in batch
-            ]
+        with tqdm(total=len(uid_str)) as pbar:
+            while batch_position < len(uid_str):
+                pbar.update(batch_size)
+                batch = uid_str[batch_position : batch_position + batch_size]
+                batch = [
+                    " ".join(token for token in text.split() if token in self.vocab)
+                    for text in batch
+                ]
+                inputs = self.tokenizer(
+                    batch,
+                    return_tensors="pt",
+                    truncation=True,
+                    padding=True,
+                    max_length=512,
+                ).to(self.device)
+
+                with torch.no_grad():
+                    outputs = self.bert(**inputs, output_hidden_states=True)
+
+                if self.use_cls:
+                    batch_embeding = outputs.hidden_states[-1][:, 0, :].cpu()
+                else:
+                    batch_embeding = torch.sum(outputs.hidden_states[-1], dim=1).cpu()
+                    lengths = list(map(lambda x: max(len(x.split()), 1), batch))
+                    batch_embeding = batch_embeding / torch.Tensor(lengths)[:, None]
+                results.append(batch_embeding)
+                batch_position += batch_size
+        return pd.DataFrame(torch.vstack(results))
+
+
+class BehrtEncoder:
+    def __init__(
+        self,
+        bert_path: str = "./data/models/beHrt_base_ki-thrust_240/checkpoint-102352",
+        use_cls: bool = True,
+        device=None,
+        verbose=False,
+    ) -> None:
+        if device:
+            self.device = device
+        else:
+            self.device = "cuda:0" if torch.cuda.is_available() else "cpu"
+
+        self.bert = Behrt.from_pretrained(bert_path).to(self.device)
+        self.bert.load_embeddings(str(bert_path), verbose=verbose, device=self.device)
+        self.bert.eval()
+        self.tokenizer = BertTokenizer.from_pretrained(
+            bert_path.parent.joinpath("tokenizer")
+        )
+        self.use_cls = use_cls
+        self.vocab = {x for x in self.tokenizer.vocab}
+        self.vocab.add("[SEP]")
+        self.verbose = verbose
+
+    def encode(
+        self,
+        uid_str: List[str],
+        age_ids: List[str],
+        pos_ids: List[str],
+        seg_ids: List[str],
+        seg_alt_ids: List[str],
+        batch_size=16,
+    ):
+        batch_point = 0
+
+        results = []
+
+        while batch_point < len(uid_str):
+            if self.verbose:
+                print(batch_point / len(uid_str) * 100, "%")
+            batch_uid = uid_str[batch_point : batch_point + batch_size]
+            batch_age_ids = age_ids[batch_point : batch_point + batch_size]
+            batch_pos_ids = pos_ids[batch_point : batch_point + batch_size]
+            batch_seg_ids = seg_ids[batch_point : batch_point + batch_size]
+            batch_seg_alt_ids = seg_alt_ids[batch_point : batch_point + batch_size]
+
+            batch = []
+            batch_age = []
+            batch_pos = []
+            batch_seg = []
+            batch_seg_alt = []
+            for uids, age, pos, seg, seg_alt in zip(
+                batch_uid,
+                batch_age_ids,
+                batch_pos_ids,
+                batch_seg_ids,
+                batch_seg_alt_ids,
+            ):
+                token_filter = [token in self.vocab for token in uids.split()]
+                batch.append(
+                    " ".join(
+                        token
+                        for token, filtr in zip(uids.split(), token_filter)
+                        if filtr
+                    )
+                )
+
+                # print(batch[-1])
+                # print(age)
+                # print(token_filter)
+
+                # filter and truncation
+                batch_age.append(
+                    [
+                        int(token)
+                        for token, filtr in zip(age.split(), token_filter)
+                        if filtr
+                    ][-512:]
+                )
+                batch_pos.append(
+                    [
+                        int(token)
+                        for token, filtr in zip(pos.split(), token_filter)
+                        if filtr
+                    ][:512]
+                )
+                batch_seg.append(
+                    [
+                        int(token)
+                        for token, filtr in zip(seg.split(), token_filter)
+                        if filtr
+                    ][-512:]
+                )
+                batch_seg_alt.append(
+                    [
+                        int(token)
+                        for token, filtr in zip(seg_alt.split(), token_filter)
+                        if filtr
+                    ][-512:]
+                )
+
+                # padding
+                batch_age[-1] = batch_age[-1] + [0] * (512 - len(batch_age[-1]))
+                batch_pos[-1] = batch_pos[-1] + [0] * (512 - len(batch_pos[-1]))
+                batch_pos[-1] = list(range(1, 513))
+                batch_seg[-1] = batch_seg[-1] + [0] * (512 - len(batch_seg[-1]))
+                batch_seg_alt[-1] = batch_seg_alt[-1] + [2] * (
+                    512 - len(batch_seg_alt[-1])
+                )
+
+            # print(batch)
             inputs = self.tokenizer(
                 batch,
                 return_tensors="pt",
                 truncation=True,
                 padding=True,
+                # padding="max_length",
                 max_length=512,
-            ).to(self.device)
+            )
+
+            # print(self.tokenizer.batch_decode(inputs["input_ids"])[-1])
+
+            inputs["age_ids"] = torch.tensor(batch_age, dtype=torch.int32)
+            inputs["pos_ids"] = torch.tensor(batch_pos, dtype=torch.int32)
+            inputs["seg_ids"] = torch.tensor(batch_seg, dtype=torch.int32)
+            inputs["seg_ids_alt"] = torch.tensor(batch_seg_alt, dtype=torch.int32)
+            inputs = inputs.to(self.device)
 
             with torch.no_grad():
                 outputs = self.bert(**inputs, output_hidden_states=True)
@@ -54,11 +200,26 @@ class BertEncoder:
             if self.use_cls:
                 batch_embeding = outputs.hidden_states[-1][:, 0, :].cpu()
             else:
-                batch_embeding = torch.sum(outputs.hidden_states[-1], dim=1).cpu()
-                lengths = list(map(lambda x: max(len(x.split()), 1), batch))
-                batch_embeding = batch_embeding / torch.Tensor(lengths)[:, None]
-            results.append(batch_embeding)
-            batch_position += batch_size
+                lengths = list(map(lambda x: len(x.split()) + 2, batch))
+
+                batch_embeddings = outputs.hidden_states[-1]
+
+                batch_embeding = torch.stack(
+                    [
+                        batch_embeddings[i, : lengths[i]].mean(dim=0)
+                        for i in range(len(lengths))
+                    ]
+                )
+                # print(batch)
+                # print(outputs.hidden_states[-1].shape)
+                # batch_embeding = torch.sum(outputs.hidden_states[-1], dim=1).cpu()
+                # print(outputs.hidden_states[-1][2,6,:])
+                # print(batch_embeding.shape)
+                # print(lengths)
+                # batch_embeding = batch_embeding / torch.Tensor(lengths)[:, None]
+
+            results.append(batch_embeding.cpu())
+            batch_point += batch_size
         return pd.DataFrame(torch.vstack(results))
 
 
