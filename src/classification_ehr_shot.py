@@ -21,20 +21,133 @@ from sklearn.utils import resample
 
 from const import root_dir
 
-from classification import evaluate, predict
 from typing import Dict
-from encoder import BertEncoder
-
+from encoder import BertEncoder, CategoricalEncoder, Pat2VecEncoder, BehrtEncoder
+import json
+from enum import Enum
 import torch_directml, torch
+import warnings
 
 
 def warn(*args, **kwargs):
     pass
 
 
-import warnings
-
 warnings.warn = warn
+
+
+class task_types(Enum):
+    BINARY = "boolean"
+    MULTICLASS = "multiclass"
+    MULTILABEL = "multilabel"
+
+
+def apply_to_cols(funk, y_true: np.ndarray, y_pred: np.ndarray, **kwargs):
+    cols = range(y_pred.shape[1])
+    return [funk(y_true[:, i], y_pred[:, i], **kwargs) for i in cols]
+
+
+def evaluate(
+    Y_prob,
+    Y_pred,
+    Y_true: pd.DataFrame,
+    index="results",
+    index_names=None,
+    task_type="boolean",
+):
+    col_names = Y_true.columns if task_type == task_types.MULTILABEL.value else ["Y_0"]
+    metrics = ["f1", "acc", "precision", "recall", "auc-roc", "mcc"]
+
+    all_cols = [met + "_" + colname for met in metrics for colname in col_names]
+    metric_cols = {
+        met: [met + "_" + colname for colname in col_names] for met in metrics
+    }
+
+    Y_true = np.array(Y_true)
+
+    results = pd.DataFrame(
+        columns=all_cols,
+        index=pd.MultiIndex.from_tuples([index], names=index_names),
+    )
+    if task_type == task_types.MULTILABEL.value:
+        f1s = apply_to_cols(
+            f1_score,
+            Y_true,
+            Y_pred,
+            average="binary",
+            zero_division=0,
+        )
+        accs = apply_to_cols(
+            accuracy_score,
+            Y_true,
+            Y_pred,
+        )
+        precisions = apply_to_cols(
+            precision_score,
+            Y_true,
+            Y_pred,
+            zero_division=0,
+            average="binary",
+        )
+        recalls = apply_to_cols(
+            recall_score,
+            Y_true,
+            Y_pred,
+            zero_division=0,
+            average="binary",
+        )
+        rocs = apply_to_cols(
+            roc_auc_score,
+            Y_true,
+            Y_prob,
+            average="macro",
+        )
+        mccs = apply_to_cols(
+            matthews_corrcoef,
+            Y_true,
+            Y_pred,
+        )
+    else:
+        averaging = "binary" if task_type == task_types.BINARY.value else "macro"
+        multi_class = "raise" if task_type == task_types.BINARY.value else "ovr"
+        f1s = f1_score(
+            Y_true,
+            Y_pred,
+            average=averaging,
+            zero_division=0,
+        )
+        accs = accuracy_score(Y_true, Y_pred)
+        precisions = precision_score(Y_true, Y_pred, average=averaging)
+        recalls = recall_score(Y_true, Y_pred, average=averaging)
+        rocs = roc_auc_score(Y_true, Y_prob, average="macro", multi_class=multi_class)
+        mccs = matthews_corrcoef(Y_true, Y_pred)
+
+    results.loc[results.index[0], metric_cols["f1"]] = f1s
+    results.loc[results.index[0], metric_cols["acc"]] = accs
+    results.loc[results.index[0], metric_cols["precision"]] = precisions
+    results.loc[results.index[0], metric_cols["recall"]] = recalls
+    results.loc[results.index[0], metric_cols["auc-roc"]] = rocs
+    results.loc[results.index[0], metric_cols["mcc"]] = mccs
+
+    return results
+
+
+def predict(model, X, task_type="boolean"):
+    probs = model.predict_proba(X)
+
+    if task_type == task_types.BINARY.value:
+        return np.array(probs)[:, 1, None], model.predict(X)
+
+    elif task_type == task_types.MULTICLASS.value:
+        return np.array(probs), model.predict(X)
+
+    else:
+        for i, table in enumerate(probs):
+            if len(table[0]) == 1:
+                new_table = [[val[0], 1 - val[0]] for val in table]
+                probs[i] = new_table
+
+        return np.array(probs)[:, :, 1].T, model.predict(X)
 
 
 def grid_search(
@@ -47,8 +160,14 @@ def grid_search(
     Y_test,
     param_grid: dict,
     encoding="encoding",
-    model_selection_metric: str = "mcc",
+    model_selection_metric: str = "auc-roc",
+    task_type="boolean",
 ):
+
+    if task_type != task_types.MULTILABEL.value:
+        Y_train = Y_train.values.ravel()
+        Y_val = Y_val.values.ravel()
+        Y_test = Y_test.values.ravel()
 
     n_jobs = -1
     keys, values = zip(*param_grid.items())
@@ -63,27 +182,27 @@ def grid_search(
 
     for params in tqdm(param_combinations, desc=base_model.__name__ + " " + encoding):
 
-        if base_model == LogisticRegression:
-            model = MultiOutputClassifier(base_model(**params), n_jobs=n_jobs)
-        else:
-            model = base_model(n_jobs=n_jobs, **params)
-
+        model = base_model(n_jobs=n_jobs, **params)
         model = model.fit(X_train, Y_train)
 
-        _, prob_train = predict(model, X_train.values)
-        _, prob_val = predict(model, X_val.values)
+        prob_train, pred_train = predict(model, X_train.values, task_type=task_type)
+        prob_val, pred_val = predict(model, X_val.values, task_type=task_type)
 
         stats_train = evaluate(
             prob_train,
+            pred_train,
             Y_train,
             index=["train", encoding, base_model.__name__],
             index_names=["dataset", "encoding", "model"],
+            task_type=task_type,
         )
         stats_val = evaluate(
             prob_val,
+            pred_val,
             Y_val,
             index=["val", encoding, base_model.__name__],
             index_names=["dataset", "encoding", "model"],
+            task_type=task_type,
         )
 
         for key, value in params.items():
@@ -92,7 +211,28 @@ def grid_search(
         results.append(stats_train)
         results.append(stats_val)
 
-    return pd.concat(results), model
+        eval_columns = [
+            col for col in stats_val.columns if model_selection_metric in col
+        ]
+        eval_metric = stats_val[eval_columns].mean(axis=None)
+
+        if eval_metric > best["metric"]:
+            best["metric"] = eval_metric
+            best["model"] = model
+            best["params"] = params
+
+    prob_test, pred_test = predict(model, X_test.values, task_type=task_type)
+    stats_test = evaluate(
+        prob_test,
+        pred_test,
+        Y_test,
+        index=["test", encoding, base_model.__name__],
+        index_names=["dataset", "encoding", "model"],
+        task_type=task_type,
+    )
+    results.append(stats_test)
+
+    return pd.concat(results), best
 
 
 # %%
@@ -113,7 +253,7 @@ if __name__ == "__main__":
         "new_hypertension": "Hypertension",
         "new_hyperlipidemia": "Hyperlipidemia",
         "new_pancan": "Pancreatic Cancer",
-        "new_celiac": "Celiac",
+        "new_celiac": "Celi ac",
         "new_lupus": "Lupus",
         "new_acutemi": "Acute MI",
         # Anticipating chest x-ray findings
@@ -137,151 +277,217 @@ if __name__ == "__main__":
         "lab_anemia": "multiclass",
         "chexpert": "multilabel",
     }
+    model_path = root_dir.joinpath("data", "models")
+    encoder_paths = [
+        model_path.joinpath("beHrt_240", "checkpoint-55700"),
+        model_path.joinpath("bert_240_ki_thrust", "checkpoint-0"),
+        model_path.joinpath("bert_240_mimic_iv_2.2", "checkpoint-115800"),
+        model_path.joinpath("bert_768_ki_thrust", "checkpoint-0"),
+        model_path.joinpath("bert_base_mimic_sep_240", "checkpoint-116000"),
+        model_path.joinpath("categorical", "icd_categories.csv"),
+        model_path.joinpath("med-bert_240", "checkpoint-55700"),
+        model_path.joinpath("pat2vec_240", "best.model"),
+        model_path.joinpath("pat2vec_240_ki_thrust", "best.model"),
+    ]
 
-    encoder_path = root_dir.joinpath(
-        "data", "models", "bert_240_ki_thrust", "checkpoint-0"
-    )
-    encoder = BertEncoder(encoder_path, device=torch_directml.device())
+    for encoder_path in encoder_paths:
 
-    for task, task_name in task_2_name.items():
-        if task != "chexpert":
-            continue
+        encoder_name = encoder_path.parent.name
 
-        data_dir = root_dir.joinpath("data", "datasets", "EHRSHOT", task)
-        save_dir = root_dir.joinpath("data", "results", "ehrshot_stats", task_name)
+        is_behrt = False
+        if "behrt" in encoder_name.lower() or "med-bert" in encoder_name.lower():
+            is_behrt = True
+            encoder = BehrtEncoder(encoder_path, device=torch_directml.device())
+        elif "categorical" in encoder_name.lower():
+            encoder = CategoricalEncoder(encoder_path)
+        elif "pat" in encoder_name.lower():
+            encoder = Pat2VecEncoder(str(encoder_path))
+        else:
+            encoder = BertEncoder(encoder_path, device=torch_directml.device())
 
-        data_splits = ["train.csv", "val.csv", "test.csv"]
-        datas = {}
+        for task, task_name in task_2_name.items():
+            if task != "guo_icu":
+                continue
 
-        for data_split in data_splits:
-            data = pd.read_csv(data_dir.joinpath(data_split))
-            data = data.iloc[:, 1:]
-
-            if task_2_value_type[task] == "multilabel":
-                target = (
-                    data["value"]
-                    .map(lambda value: list(f"{value:014b}"))
-                    .apply(pd.Series)
-                    .add_prefix("Y_")
-                )
-
-                is_positive = lambda value: value != 8192
-
-            elif task_2_value_type[task] == "multiclass":
-                is_positive = lambda value: value > 0
-                target = pd.DataFrame({"Y_0": data["value"]})
-            else:
-                is_positive = lambda value: value
-                target = pd.DataFrame({"Y_0": data["value"].astype(int)})
-            data["is_positive"] = data["value"].apply(is_positive)
-
-            encoding = encoder.encode(data["icd_codes"]).add_prefix("X_")
-
-            data = pd.concat([data, encoding, target.astype(int)], axis=1)
-            data = data.sample(frac=1, random_state=0).sort_values(by="is_positive")
-
-            datas[data_split] = data
-
-        for shuffle_seed in [0, 1, 2, 3, 4]:
-            print(f"{shuffle_seed=}")
-
-            data_train_full = (
-                datas["train.csv"]
-                .sample(frac=1, random_state=shuffle_seed)
-                .sort_values(by="is_positive")
+            data_dir = root_dir.joinpath("data", "datasets", "EHRSHOT", task)
+            save_dir = root_dir.joinpath(
+                "data",
+                "results",
+                "ehrshot_stats",
+                encoder_path.parent.name,
+                task_name,
             )
-            data_val_full = (
-                datas["val.csv"]
-                .sample(frac=1, random_state=shuffle_seed)
-                .sort_values(by="is_positive")
-            )
-            data_test = datas["test.csv"]
 
-            results = None
-            for shot_size in [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 128, -1]:
-                if shuffle_seed != 0 and shot_size == -1:
-                    print("skipping repeat of full train and val sets")
-                    continue
+            if save_dir.joinpath("finished_indicator").exists():
+                print("MODEL AND TASK ALREADY EVALUATED")
+                continue
 
-                print(shot_size)
+            data_splits = ["train.csv", "val.csv", "test.csv"]
+            datas = {}
 
-                data_train = data_train_full.groupby(
-                    "is_positive", group_keys=False
-                ).head(shot_size)
-                data_val = data_val_full.groupby("is_positive", group_keys=False).head(
-                    shot_size
-                )
+            for data_split in data_splits:
+                data = pd.read_csv(data_dir.joinpath(data_split))
+                data = data.iloc[:, 1:]
 
-                X_cols = [col for col in data_train_full.columns if "X_" in col]
-                Y_cols = [col for col in data_train_full.columns if "Y_" in col]
-
-                # print(X_cols, Y_cols)
-
-                classifiers = {
-                    "LogisticRegression": {
-                        "model": LogisticRegression,
-                        "param_grid": {
-                            "C": [0.01, 0.1, 1, 10, 100],
-                            "penalty": ["l1", "l2"],
-                            "fit_intercept": [True, False],
-                            "solver": ["saga"],
-                            "class_weight": ["balanced"],
-                            "max_iter": [200],
-                        },
-                    },
-                    "RandomForest": {
-                        "model": RandomForestClassifier,
-                        "param_grid": {
-                            "n_estimators": [10, 25, 50, 100, 250],
-                            "max_depth": [2, 5, 10, None],  # max depth none
-                            "class_weight": ["balanced"],
-                        },
-                    },
-                }
-
-                X_train = data_train[X_cols]
-                Y_train = data_train[Y_cols]
-
-                X_val = data_val[X_cols]
-                Y_val = data_val[Y_cols]
-
-                X_test = data_test[X_cols]
-                Y_test = data_test[Y_cols]
-
-                for classifier_name, classifier in classifiers.items():
-                    if classifier_name == "LogisticRegression" and task == "chexpert":
-                        continue
-
-                    print(classifier_name)
-                    res, models = grid_search(
-                        classifier["model"],
-                        X_train,
-                        Y_train,
-                        X_val,
-                        Y_val,
-                        X_test,
-                        Y_test,
-                        classifier["param_grid"],
-                        encoder_path.parent.name,
+                if task_2_value_type[task] == task_types.MULTILABEL.value:
+                    target = (
+                        data["value"]
+                        .map(lambda value: list(f"{value:014b}"))
+                        .apply(pd.Series)
+                        .add_prefix("Y_")
                     )
 
-                    res["resample_seed"] = shuffle_seed
-                    res["shot_size"] = shot_size
+                    is_positive = lambda value: value != 8192
 
-                    results = pd.concat([results, res])
+                elif task_2_value_type[task] == task_types.MULTICLASS.value:
+                    is_positive = lambda value: value > 0
+                    target = pd.DataFrame({"Y_0": data["value"]})
+                else:
+                    is_positive = lambda value: value
+                    target = pd.DataFrame({"Y_0": data["value"].astype(int)})
+                data["is_positive"] = data["value"].apply(is_positive)
 
-                    # classifier_save_dir = save_dir.joinpath(
-                    #     "classifiers", classifier_name, f"resample_seed_{shuffle_seed}"
-                    # )
-                    # classifier_save_dir.mkdir(parents=True, exist_ok=True)
-                    # for task in ["mortality", "rehospitalization", "future_disease"]:
-                    #     with open(
-                    #         classifier_save_dir.joinpath(f"{task}.model"), "wb"
-                    #     ) as file:
-                    #         pickle.dump(models[task]["model"], file)
+                if is_behrt:
+                    encoding = encoder.encode(
+                        data["icd_codes"],
+                        data["age_ids"],
+                        data["pos_ids"],
+                        data["seg_ids"],
+                        data["seg_ids_alt"],
+                    ).add_prefix("X_")
+                else:
+                    encoding = encoder.encode(data["icd_codes"]).add_prefix("X_")
 
-                results.to_csv(
-                    save_dir.joinpath(f"stats_shuffle_seed_{shuffle_seed}.csv")
+                data = pd.concat([data, encoding, target.astype(int)], axis=1)
+                data = data.sample(frac=1, random_state=0).sort_values(by="is_positive")
+
+                datas[data_split] = data
+
+            for shuffle_seed in [0, 1, 2, 3, 4]:
+                print(f"{shuffle_seed=}")
+
+                data_train_full = (
+                    datas["train.csv"]
+                    .sample(frac=1, random_state=shuffle_seed)
+                    .sort_values(by="is_positive")
                 )
-                # break
+                data_val_full = (
+                    datas["val.csv"]
+                    .sample(frac=1, random_state=shuffle_seed)
+                    .sort_values(by="is_positive")
+                )
+                data_test = datas["test.csv"]
+
+                for shot_size in [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 128, -1]:
+                    results = None
+                    if shot_size == -1:
+                        data_train_full = data_train_full.sample(
+                            frac=1, random_state=shuffle_seed, replace=True
+                        ).sort_values(by="is_positive")
+
+                    print(shot_size)
+                    shot_save_path = save_dir.joinpath(f"{shot_size}_shot")
+
+                    data_train = data_train_full.groupby(
+                        "is_positive", group_keys=False
+                    ).head(shot_size)
+                    data_val = data_val_full.groupby(
+                        "is_positive", group_keys=False
+                    ).head(shot_size)
+
+                    X_cols = [col for col in data_train_full.columns if "X_" in col]
+                    Y_cols = [col for col in data_train_full.columns if "Y_" in col]
+
+                    classifiers = {
+                        "LogisticRegression": {
+                            "model": LogisticRegression,
+                            "param_grid": {
+                                "C": [0.01, 0.1, 1, 10, 100],
+                                "penalty": ["l1", "l2"],
+                                "solver": ["saga"],
+                                "class_weight": ["balanced"],
+                                "max_iter": [200],
+                                "random_state": [shuffle_seed],
+                            },
+                        },
+                        "RandomForest": {
+                            "model": RandomForestClassifier,
+                            "param_grid": {
+                                "n_estimators": [10, 25, 50, 100, 250],
+                                "max_depth": [2, 5, 10, None],
+                                "class_weight": ["balanced"],
+                                "random_state": [shuffle_seed],
+                            },
+                        },
+                    }
+
+                    X_train = data_train[X_cols]
+                    Y_train = data_train[Y_cols]
+
+                    X_val = data_val[X_cols]
+                    Y_val = data_val[Y_cols]
+
+                    X_test = data_test[X_cols]
+                    Y_test = data_test[Y_cols]
+
+                    for classifier_name, classifier in classifiers.items():
+                        if (
+                            classifier_name == "LogisticRegression"
+                            and task == "chexpert"
+                        ):
+                            continue
+
+                        print(classifier_name)
+                        try:
+                            res, model = grid_search(
+                                classifier["model"],
+                                X_train,
+                                Y_train,
+                                X_val,
+                                Y_val,
+                                X_test,
+                                Y_test,
+                                classifier["param_grid"],
+                                encoder_path.parent.name,
+                                task_type=task_2_value_type[task],
+                            )
+                        except ValueError as e:
+                            print(
+                                "valueerror at shot size ",
+                                shot_size,
+                                " and shuffle seed ",
+                                shuffle_seed,
+                                " discarding",
+                            )
+                            continue
+
+                        res["resample_seed"] = shuffle_seed
+                        res["shot_size"] = shot_size
+
+                        results = pd.concat([results, res])
+
+                        classifier_save_dir = shot_save_path.joinpath(
+                            "classifiers",
+                            classifier_name,
+                            f"shuffle_seed_{shuffle_seed}",
+                        )
+                        classifier_save_dir.mkdir(parents=True, exist_ok=True)
+                        with open(
+                            classifier_save_dir.joinpath(f"best_model.pkl"), "wb"
+                        ) as file:
+                            pickle.dump(model["model"], file)
+
+                        with open(
+                            classifier_save_dir.joinpath(f"params.json"), "w"
+                        ) as file:
+                            json.dump(model["params"], file, sort_keys=True, indent=4)
+
+                    if results is not None:
+                        results.to_csv(
+                            shot_save_path.joinpath(
+                                f"stats_shuffle_seed_{shuffle_seed}.csv"
+                            )
+                        )
+
+            save_dir.joinpath("finished_indicator").touch()
 # %%
