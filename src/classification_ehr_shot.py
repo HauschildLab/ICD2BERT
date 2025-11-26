@@ -8,6 +8,7 @@ from tqdm import tqdm
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.multioutput import MultiOutputClassifier
+from sklearn.dummy import DummyClassifier
 from sklearn.metrics import (
     f1_score,
     accuracy_score,
@@ -34,6 +35,7 @@ def warn(*args, **kwargs):
 
 
 warnings.warn = warn
+capture = None
 
 
 class task_types(Enum):
@@ -47,6 +49,43 @@ def apply_to_cols(funk, y_true: np.ndarray, y_pred: np.ndarray, **kwargs):
     return [funk(y_true[:, i], y_pred[:, i], **kwargs) for i in cols]
 
 
+def fix_pred_proba(proba, trained_classes, all_classes):
+    n_samples = proba.shape[0]
+    full_proba = np.zeros((n_samples, len(all_classes)))
+
+    for i, cls in enumerate(trained_classes):
+        idx = all_classes.index(cls)
+        full_proba[:, idx] = proba[:, i]
+
+    return full_proba
+
+
+def prepare_for_auc(y_true, proba, all_classes):
+    present = np.unique(y_true)
+    idx = [all_classes.index(c) for c in present]
+    proba_reduced = proba[:, idx]
+    return proba_reduced, present
+
+
+def prepare_proba_for_auc(proba, trained_classes, all_classes, y_true):
+    """
+    Returns a probability matrix aligned with y_true for roc_auc_score.
+    """
+    n_samples = proba.shape[0]
+
+    # Step 1: expand missing training classes → full class set
+    full = np.zeros((n_samples, len(all_classes)))
+    for i, cls in enumerate(trained_classes):
+        idx = all_classes.index(cls)
+        full[:, idx] = proba[:, i]
+
+    # Step 2: remove classes not present in y_true
+    present = np.unique(y_true)
+    keep_idx = [all_classes.index(c) for c in present]
+
+    return full[:, keep_idx]
+
+
 def evaluate(
     Y_prob,
     Y_pred,
@@ -55,6 +94,7 @@ def evaluate(
     index_names=None,
     task_type="boolean",
 ):
+    global capture
     col_names = Y_true.columns if task_type == task_types.MULTILABEL.value else ["Y_0"]
     metrics = ["f1", "acc", "precision", "recall", "auc-roc", "mcc"]
 
@@ -119,7 +159,17 @@ def evaluate(
         accs = accuracy_score(Y_true, Y_pred)
         precisions = precision_score(Y_true, Y_pred, average=averaging)
         recalls = recall_score(Y_true, Y_pred, average=averaging)
-        rocs = roc_auc_score(Y_true, Y_prob, average="macro", multi_class=multi_class)
+        try:
+            rocs = roc_auc_score(
+                Y_true, Y_prob, average="macro", multi_class=multi_class
+            )
+        except ValueError as e:
+            capture = (
+                Y_true,
+                Y_prob,
+                Y_pred,
+            )
+            raise e
         mccs = matthews_corrcoef(Y_true, Y_pred)
 
     results.loc[results.index[0], metric_cols["f1"]] = f1s
@@ -132,14 +182,16 @@ def evaluate(
     return results
 
 
-def predict(model, X, task_type="boolean"):
+def predict(model, X, Y_true, trained_classes, all_classes, task_type="boolean"):
     probs = model.predict_proba(X)
 
     if task_type == task_types.BINARY.value:
         return np.array(probs)[:, 1, None], model.predict(X)
 
     elif task_type == task_types.MULTICLASS.value:
-        return np.array(probs), model.predict(X)
+        return prepare_proba_for_auc(
+            np.array(probs), trained_classes, all_classes, Y_true
+        ), model.predict(X)
 
     else:
         for i, table in enumerate(probs):
@@ -164,6 +216,8 @@ def grid_search(
     task_type="boolean",
 ):
 
+    all_classes = list(Y_test["Y_0"].unique())
+
     if task_type != task_types.MULTILABEL.value:
         Y_train = Y_train.values.ravel()
         Y_val = Y_val.values.ravel()
@@ -183,10 +237,28 @@ def grid_search(
     for params in tqdm(param_combinations, desc=base_model.__name__ + " " + encoding):
 
         model = base_model(n_jobs=n_jobs, **params)
+        # try:
         model = model.fit(X_train, Y_train)
+        # except ValueError as e:
+        #     model = DummyClassifier().fit(X_train, Y_train)
+        #     print("using dummy")
 
-        prob_train, pred_train = predict(model, X_train.values, task_type=task_type)
-        prob_val, pred_val = predict(model, X_val.values, task_type=task_type)
+        prob_train, pred_train = predict(
+            model,
+            X_train.values,
+            Y_train,
+            model.classes_,
+            all_classes,
+            task_type=task_type,
+        )
+        prob_val, pred_val = predict(
+            model,
+            X_val.values,
+            Y_val,
+            model.classes_,
+            all_classes,
+            task_type=task_type,
+        )
 
         stats_train = evaluate(
             prob_train,
@@ -221,7 +293,15 @@ def grid_search(
             best["model"] = model
             best["params"] = params
 
-    prob_test, pred_test = predict(model, X_test.values, task_type=task_type)
+    prob_test, pred_test = predict(
+        model,
+        X_test.values,
+        Y_test,
+        model.classes_,
+        all_classes,
+        task_type=task_type,
+    )
+
     stats_test = evaluate(
         prob_test,
         pred_test,
@@ -306,8 +386,8 @@ if __name__ == "__main__":
             encoder = BertEncoder(encoder_path, device=torch_directml.device())
 
         for task, task_name in task_2_name.items():
-            if task != "guo_icu":
-                continue
+            # if task != "guo_icu":
+            #     continue
 
             data_dir = root_dir.joinpath("data", "datasets", "EHRSHOT", task)
             save_dir = root_dir.joinpath(
@@ -319,8 +399,10 @@ if __name__ == "__main__":
             )
 
             if save_dir.joinpath("finished_indicator").exists():
-                print("MODEL AND TASK ALREADY EVALUATED")
+                print(f"MODEL {encoder_name} AND TASK {task_name} ALREADY EVALUATED")
                 continue
+
+            print(task_name)
 
             data_splits = ["train.csv", "val.csv", "test.csv"]
             datas = {}
@@ -379,6 +461,7 @@ if __name__ == "__main__":
                 data_test = datas["test.csv"]
 
                 for shot_size in [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 128, -1]:
+                    # for shot_size in [16, 24, 32, 48, 64, 128, -1]:
                     results = None
                     if shot_size == -1:
                         data_train_full = data_train_full.sample(
@@ -438,28 +521,27 @@ if __name__ == "__main__":
                             continue
 
                         print(classifier_name)
-                        try:
-                            res, model = grid_search(
-                                classifier["model"],
-                                X_train,
-                                Y_train,
-                                X_val,
-                                Y_val,
-                                X_test,
-                                Y_test,
-                                classifier["param_grid"],
-                                encoder_path.parent.name,
-                                task_type=task_2_value_type[task],
-                            )
-                        except ValueError as e:
-                            print(
-                                "valueerror at shot size ",
-                                shot_size,
-                                " and shuffle seed ",
-                                shuffle_seed,
-                                " discarding",
-                            )
-                            continue
+                        res, model = grid_search(
+                            classifier["model"],
+                            X_train,
+                            Y_train,
+                            X_val,
+                            Y_val,
+                            X_test,
+                            Y_test,
+                            classifier["param_grid"],
+                            encoder_path.parent.name,
+                            task_type=task_2_value_type[task],
+                        )
+                        # except ValueError as e:
+                        #     print(
+                        #         "valueerror at shot size ",
+                        #         shot_size,
+                        #         " and shuffle seed ",
+                        #         shuffle_seed,
+                        #         " discarding",
+                        #     )
+                        #     continue
 
                         res["resample_seed"] = shuffle_seed
                         res["shot_size"] = shot_size
