@@ -1,24 +1,31 @@
 # %%
-print("test1")
-from encoder import BertEncoder, Pat2VecEncoder
+from encoder import BertEncoder, Pat2VecEncoder, BehrtEncoder, CategoricalEncoder
 import pandas as pd
 import os
 from const import root_dir
+import torch
 
-print("test2")
+print(f"{torch.cuda.is_available()=}")
+
 models_path = root_dir.joinpath("data", "models")
 
 models = [
     p.name
     for p in models_path.iterdir()
-    if "bert_" in p.name or "pat2vec_240" in p.name
+    if p.is_dir()
+    # if "bert_" in p.name or "pat2vec_240" in p.name
 ]
 
 print(models)
 # %%
 
 for model_name in models:
-    if "bert_" in model_name:
+    is_behrt = False
+    if "beHrt" in model_name or "med-bert" in model_name:
+        is_behrt = True
+        encoder = BehrtEncoder(encoder_path.joinpath("checkpoint-55700"))
+        dataset_names = ["mimic_iv_2.2", "mimic_iv_2.2_full"]
+    elif "bert_" in model_name:
         checkpoints = [
             p.name
             for p in models_path.joinpath(model_name).iterdir()
@@ -27,17 +34,19 @@ for model_name in models:
         checkpoints.sort(key=lambda x: int(x.split("-")[1]))
         encoder_path = models_path.joinpath(model_name, checkpoints[-1])
         model = BertEncoder(encoder_path)
-    if "pat2vec_" in model_name:
+    elif "pat2vec_" in model_name:
         encoder_path = models_path.joinpath(model_name, "best.model")
         model = Pat2VecEncoder(str(encoder_path))
+    elif "categorical" in model_name:
+        encoder = CategoricalEncoder(encoder_path.joinpath("icd_categories.csv"))
 
-    # model_name = encoder_path.parent.name
-    if "ki_thrust" in model_name:
+    if "ki_thrust" in model_name or is_behrt:
         dataset_names = ["mimic_iv_2.2", "mimic_iv_2.2_full"]
     else:
         dataset_names = ["_".join(model_name.split("_")[2:])]
         dataset_names.append(dataset_names[-1] + "_full")
-    print(dataset_names)
+    print(model_name)
+    print(dataset_names, "\n" * 3)
 
     for dataset_name in dataset_names:
         datasets = ["train.csv", "val.csv", "test.csv"]
@@ -63,7 +72,16 @@ for model_name in models:
 
             data["previous_diagnoses"] = data["previous_diagnoses"].fillna("")
 
-            encodings = model.encode(list(data["previous_diagnoses"].values))
+            if not is_behrt:
+                encodings = model.encode(list(data["previous_diagnoses"].values))
+            else:
+                encodings = encoder.encode(
+                    data["previous_diagnoses"],
+                    data["age_ids"],
+                    data["pos_ids"],
+                    data["seg_ids"],
+                    data["seg_ids_alt"],
+                )
 
             data_with_encodings = pd.concat(
                 [data, encodings.add_prefix("X_" + model_name + "_")], axis=1
