@@ -49,24 +49,6 @@ def apply_to_cols(funk, y_true: np.ndarray, y_pred: np.ndarray, **kwargs):
     return [funk(y_true[:, i], y_pred[:, i], **kwargs) for i in cols]
 
 
-def fix_pred_proba(proba, trained_classes, all_classes):
-    n_samples = proba.shape[0]
-    full_proba = np.zeros((n_samples, len(all_classes)))
-
-    for i, cls in enumerate(trained_classes):
-        idx = all_classes.index(cls)
-        full_proba[:, idx] = proba[:, i]
-
-    return full_proba
-
-
-def prepare_for_auc(y_true, proba, all_classes):
-    present = np.unique(y_true)
-    idx = [all_classes.index(c) for c in present]
-    proba_reduced = proba[:, idx]
-    return proba_reduced, present
-
-
 def prepare_proba_for_auc(proba, trained_classes, all_classes, y_true):
     """
     Returns a probability matrix aligned with y_true for roc_auc_score.
@@ -82,8 +64,13 @@ def prepare_proba_for_auc(proba, trained_classes, all_classes, y_true):
     # Step 2: remove classes not present in y_true
     present = np.unique(y_true)
     keep_idx = [all_classes.index(c) for c in present]
+    if len(keep_idx) == 2:
+        full = full[:, -1]
+    else:
+        full = full[:, keep_idx]
+        full = full / full.sum(axis=1)[:, None]
 
-    return full[:, keep_idx]
+    return full
 
 
 def evaluate(
@@ -159,17 +146,8 @@ def evaluate(
         accs = accuracy_score(Y_true, Y_pred)
         precisions = precision_score(Y_true, Y_pred, average=averaging)
         recalls = recall_score(Y_true, Y_pred, average=averaging)
-        try:
-            rocs = roc_auc_score(
-                Y_true, Y_prob, average="macro", multi_class=multi_class
-            )
-        except ValueError as e:
-            capture = (
-                Y_true,
-                Y_prob,
-                Y_pred,
-            )
-            raise e
+        capture = Y_true, Y_prob, multi_class
+        rocs = roc_auc_score(Y_true, Y_prob, average="macro", multi_class=multi_class)
         mccs = matthews_corrcoef(Y_true, Y_pred)
 
     results.loc[results.index[0], metric_cols["f1"]] = f1s
@@ -234,7 +212,12 @@ def grid_search(
         "metric": -np.inf,
     }
 
-    for params in tqdm(param_combinations, desc=base_model.__name__ + " " + encoding):
+    for params in tqdm(
+        param_combinations,
+        desc=base_model.__name__ + " " + encoding,
+        position=4,
+        leave=False,
+    ):
 
         model = base_model(n_jobs=n_jobs, **params)
         # try:
@@ -370,7 +353,9 @@ if __name__ == "__main__":
         model_path.joinpath("pat2vec_240_ki_thrust", "best.model"),
     ]
 
-    for encoder_path in encoder_paths:
+    for encoder_path in (
+        encoder_loop := tqdm(encoder_paths, desc="Encoder:", position=0)
+    ):
 
         encoder_name = encoder_path.parent.name
 
@@ -385,9 +370,13 @@ if __name__ == "__main__":
         else:
             encoder = BertEncoder(encoder_path, device=torch_directml.device())
 
-        for task, task_name in task_2_name.items():
+        encoder_loop.set_postfix_str(encoder_name)
+        for task, task_name in (
+            task_loop := tqdm(task_2_name.items(), desc="TASK", position=1, leave=False)
+        ):
             # if task != "guo_icu":
             #     continue
+            task_loop.set_postfix_str(task_name)
 
             data_dir = root_dir.joinpath("data", "datasets", "EHRSHOT", task)
             save_dir = root_dir.joinpath(
@@ -399,10 +388,10 @@ if __name__ == "__main__":
             )
 
             if save_dir.joinpath("finished_indicator").exists():
-                print(f"MODEL {encoder_name} AND TASK {task_name} ALREADY EVALUATED")
+                # print(f"MODEL {encoder_name} AND TASK {task_name} ALREADY EVALUATED")
                 continue
 
-            print(task_name)
+            # print(task_name)
 
             data_splits = ["train.csv", "val.csv", "test.csv"]
             datas = {}
@@ -445,8 +434,10 @@ if __name__ == "__main__":
 
                 datas[data_split] = data
 
-            for shuffle_seed in [0, 1, 2, 3, 4]:
-                print(f"{shuffle_seed=}")
+            for shuffle_seed in tqdm(
+                [0, 1, 2, 3, 4], desc="SHUFFLE SEED", position=2, leave=False
+            ):
+                # print(f"{shuffle_seed=}")
 
                 data_train_full = (
                     datas["train.csv"]
@@ -460,15 +451,22 @@ if __name__ == "__main__":
                 )
                 data_test = datas["test.csv"]
 
-                for shot_size in [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 128, -1]:
-                    # for shot_size in [16, 24, 32, 48, 64, 128, -1]:
+                for shot_size in (
+                    shot_loop := tqdm(
+                        [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 128, -1],
+                        desc="SHOT SIZE",
+                        position=3,
+                        leave=False,
+                    )
+                ):
+                    shot_loop.set_postfix_str(shot_size)
+
                     results = None
                     if shot_size == -1:
                         data_train_full = data_train_full.sample(
                             frac=1, random_state=shuffle_seed, replace=True
                         ).sort_values(by="is_positive")
 
-                    print(shot_size)
                     shot_save_path = save_dir.joinpath(f"{shot_size}_shot")
 
                     data_train = data_train_full.groupby(
@@ -520,7 +518,6 @@ if __name__ == "__main__":
                         ):
                             continue
 
-                        print(classifier_name)
                         res, model = grid_search(
                             classifier["model"],
                             X_train,
@@ -552,6 +549,7 @@ if __name__ == "__main__":
                             "classifiers",
                             classifier_name,
                             f"shuffle_seed_{shuffle_seed}",
+                            f"shot_size_{shot_size}",
                         )
                         classifier_save_dir.mkdir(parents=True, exist_ok=True)
                         with open(
