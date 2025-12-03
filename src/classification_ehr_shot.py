@@ -26,7 +26,8 @@ from typing import Dict
 from encoder import BertEncoder, CategoricalEncoder, Pat2VecEncoder, BehrtEncoder
 import json
 from enum import Enum
-import torch_directml, torch
+
+# import torch_directml, torch
 import warnings
 
 
@@ -219,8 +220,14 @@ def grid_search(
         leave=False,
     ):
 
-        model = base_model(n_jobs=n_jobs, **params)
-        # try:
+        if (
+            task_type == task_types.MULTILABEL.value
+            and base_model == LogisticRegression
+        ):
+            model = MultiOutputClassifier(base_model(**params), n_jobs=n_jobs)
+        else:
+            model = base_model(n_jobs=n_jobs, **params)
+
         model = model.fit(X_train, Y_train)
         # except ValueError as e:
         #     model = DummyClassifier().fit(X_train, Y_train)
