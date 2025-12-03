@@ -31,12 +31,12 @@ class BertEncoder:
         self.vocab = set(self.tokenizer.vocab)
         self.vocab.add("[SEP]")
 
-    def encode(self, uid_str: List[str], batch_size=16):
+    def encode(self, uid_str: List[str], batch_size=16, silent: bool = True):
         batch_position = 0
 
         results = []
 
-        with tqdm(total=len(uid_str)) as pbar:
+        with tqdm(total=len(uid_str), disable=silent) as pbar:
             while batch_position < len(uid_str):
                 pbar.update(batch_size)
                 batch = uid_str[batch_position : batch_position + batch_size]
