@@ -1,0 +1,227 @@
+# %%
+import pandas as pd
+from const import root_dir
+from typing import Dict
+from matplotlib import pyplot as plt
+import matplotlib.axes
+import numpy as np
+
+name_2_type: Dict[str, str] = {
+    # Operational outcomes
+    "Long LOS": "Operational Outcomes",
+    "30-Day Readmission": "Operational Outcomes",
+    "ICU Admission": "Operational Outcomes",
+    # Anticipating lab test results
+    "Thrombocytopenia": "Anticipating Lab Test Results",
+    "Hyperkalemia": "Anticipating Lab Test Results",
+    "Hypoglycemia": "Anticipating Lab Test Results",
+    "Hyponatremia": "Anticipating Lab Test Results",
+    "Anemia": "Anticipating Lab Test Results",
+    # Assignment of new diagnoses
+    "Hypertension": "Assignment of New Diagnoses",
+    "Hyperlipidemia": "Assignment of New Diagnoses",
+    "Pancreatic Cancer": "Assignment of New Diagnoses",
+    "Celi ac": "Assignment of New Diagnoses",
+    "Lupus": "Assignment of New Diagnoses",
+    "Acute MI": "Assignment of New Diagnoses",
+    # Anticipating chest x-ray findings
+    "Chest X-Ray": "Anticipating Chest X-ray Findings",
+}
+
+stats = ["f1", "acc", "precision", "recall", "auc-roc", "mcc"]
+eval_stat = "auc-roc"
+shot_sizes = [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 128, -1]
+
+
+results_path = root_dir.joinpath("data", "results")
+
+ehr_shot_path = results_path.joinpath("ehrshot_stats")
+
+models_and_colors = [
+    ["bert_240_mimic_iv_2.2", "#1E88E5"],
+    ["beHrt_240", "#D81B60"],
+    ["med-bert_240", "#FFC107"],
+]
+
+all_results = {}
+
+for model, model_color in models_and_colors:
+    # model = "bert_240_mimic_iv_2.2"
+
+    task_paths = list(ehr_shot_path.joinpath(model).iterdir())
+
+    def get_results(task_path, task_index=0):
+        results = {}
+        for shot_size in shot_sizes:
+            data_path = task_path.joinpath(f"{shot_size}_shot")
+            shot_results = []
+            for shuffle_seed in range(5):
+                data = pd.read_csv(
+                    data_path.joinpath(f"stats_shuffle_seed_{shuffle_seed}.csv")
+                )
+
+                test_results = data[
+                    (data["dataset"] == "test")
+                    & (data["model"] == "RandomForestClassifier")
+                ]
+                performance_value = float(
+                    test_results[f"{eval_stat}_Y_{task_index}"].values[0]
+                )
+                shot_results.append(performance_value)
+
+            results[str(shot_size)] = {
+                "all": shot_results,
+                "mean": sum(shot_results) / len(shot_results),
+            }
+        return results
+
+    results = {}
+
+    for task_path in task_paths:
+        if "Chest X-Ray" in task_path.name:
+            results[task_path.name] = {}
+            for task_index in range(14):
+                results[task_path.name][f"Task {task_index}"] = get_results(
+                    task_path, task_index=task_index
+                )
+        else:
+            results[task_path.name] = get_results(task_path)
+
+    all_results[model] = {"color": model_color, "results": results}
+
+
+# %%
+
+task_type_2_ax: Dict[str, str] = {
+    "Operational Outcomes": (0, 0),
+    "Anticipating Lab Test Results": (0, 1),
+    "Assignment of New Diagnoses": (1, 0),
+    "Anticipating Chest X-ray Findings": (1, 1),
+}
+
+fig, axs = plt.subplots(2, 2, figsize=(12, 12))
+
+
+def get_shot_stats(shot_stats_raw: Dict):
+    shot_stats = []
+    for _, stats in shot_stats_raw.items():
+        shot_stats.append(stats["mean"])
+    return shot_stats
+
+
+for model_name, model_stats in all_results.items():
+    plot_lines = {key: [] for key in task_type_2_ax.keys()}
+    # if "beHrt" in model_name:
+    #     continue
+    for task, task_results in model_stats["results"].items():
+        if "Chest X-Ray" in task:
+            for task_id, task_id_results in task_results.items():
+                plot_lines[name_2_type[task]].append(get_shot_stats(task_id_results))
+        else:
+            plot_lines[name_2_type[task]].append(get_shot_stats(task_results))
+
+    for task_type, (ax_x, ax_y) in task_type_2_ax.items():
+        current_ax = axs[ax_x, ax_y]
+        print(task_type, ax_x, ax_y)
+        assert isinstance(current_ax, matplotlib.axes.Subplot)
+        current_ax.set_title(task_type)
+        X = shot_sizes.copy()
+        X[-1] = 200
+        current_ax.set_xscale("log")
+        current_ax.set_xticks(X, [str(size) for size in shot_sizes])
+        Ys = np.array(plot_lines[task_type]).T
+
+        current_ax.plot(X, Ys, alpha=0.25, color=model_stats["color"])
+        current_ax.plot(X, Ys.mean(axis=1), color=model_stats["color"], marker="o")
+
+        fig.legend()
+
+for name, color in models_and_colors:
+    plt.scatter([], [], color=color, label=name)
+
+fig.legend(
+    loc="lower center",
+    ncol=len(models_and_colors),
+    # handletextpad=1.0,
+    # columnspacing=1.5,
+    frameon=False,
+)
+
+plt.savefig("../data/results/tables_and_figures/ehrshot_bert_vs_behrt_vs_.pdf")
+plt.show()
+
+
+# %%
+
+mimic_ki_thrust_results = None
+
+mimic_ki_thrust_path = results_path.joinpath("classification_stats")
+
+eval_stat = "auc-roc"
+eval_model = "RandomForestClassifier"
+
+for dataset in ["mimic", "ki_thrust"]:
+    for task in ["future_disease", "mortality", "rehospitalization"]:
+        task_path = mimic_ki_thrust_path.joinpath(dataset, task)
+        for dataset_variation in task_path.iterdir():
+            for encoder in dataset_variation.iterdir():
+                for resample_seed in range(10):
+                    raw_data = pd.read_csv(
+                        encoder.joinpath(f"stats_resample_seed_{resample_seed}.csv")
+                    )
+                    data = raw_data[
+                        (raw_data["model"] == eval_model)
+                        & (raw_data["dataset"] == "test")
+                    ]
+                    classification_result = float(
+                        data[[col for col in data.columns if eval_stat in col]].mean(
+                            axis=None
+                        )
+                    )
+
+                    res_dict = {
+                        "dataset": [dataset],
+                        "task": [task],
+                        "dataset_variation": [dataset_variation.name],
+                        "encoder": [encoder.name],
+                        "resample_seed": [resample_seed],
+                        eval_stat: [classification_result],
+                    }
+
+                    res_df = pd.DataFrame.from_dict(
+                        res_dict,
+                    )
+
+                    mimic_ki_thrust_results = pd.concat(
+                        [mimic_ki_thrust_results, res_df]
+                    )
+
+# %%
+groups = mimic_ki_thrust_results.groupby(
+    by=["dataset", "task", "dataset_variation", "encoder"]
+)
+means = groups[eval_stat].transform("mean")
+stds = groups[eval_stat].transform("std")
+
+mimic_ki_thrust_results["mean"] = means
+mimic_ki_thrust_results["std"] = stds
+
+mimic_ki_thrust_results["raw_metric"] = mimic_ki_thrust_results[eval_stat]
+mimic_ki_thrust_results["display"] = mimic_ki_thrust_results.apply(
+    lambda row: f"{row["mean"]:.2f}±{row["std"]:.2f}", axis=1
+)
+# %%
+results_table = mimic_ki_thrust_results.copy()
+results_table = results_table[results_table["resample_seed"] == 0]
+
+results_table = results_table.set_index(["dataset", "dataset_variation", "encoder"])
+
+results_table
+
+table = None
+
+for task in results_table["task"].unique():
+    task_table = results_table[results_table["task"] == task].copy()
+    task_table[task] = task_table["display"]
+
+    table = pd.concat([table, task_table[[task]]], axis=1)
