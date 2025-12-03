@@ -21,10 +21,15 @@ print(models)
 
 for model_name in models:
     is_behrt = False
+    model = None
     if "beHrt" in model_name or "med-bert" in model_name:
         is_behrt = True
-        encoder = BehrtEncoder(encoder_path.joinpath("checkpoint-55700"))
-        dataset_names = ["mimic_iv_2.2", "mimic_iv_2.2_full"]
+        model = BehrtEncoder(models_path.joinpath(model_name, "checkpoint-55700"))
+
+    elif "pat2vec_base" in model_name:
+        model = Pat2VecEncoder(
+            str(models_path.joinpath(model_name, "pat2vec_dim10.model"))
+        )
     elif "bert_" in model_name:
         checkpoints = [
             p.name
@@ -38,13 +43,24 @@ for model_name in models:
         encoder_path = models_path.joinpath(model_name, "best.model")
         model = Pat2VecEncoder(str(encoder_path))
     elif "categorical" in model_name:
-        encoder = CategoricalEncoder(encoder_path.joinpath("icd_categories.csv"))
+        model = CategoricalEncoder(
+            models_path.joinpath(model_name, "icd_categories.csv")
+        )
 
-    if "ki_thrust" in model_name or is_behrt:
+    if (
+        "ki_thrust" in model_name
+        or "pat2vec_base" in model_name
+        or "_sep_" in model_name
+        or is_behrt
+    ):
         dataset_names = ["mimic_iv_2.2", "mimic_iv_2.2_full"]
     else:
         dataset_names = ["_".join(model_name.split("_")[2:])]
         dataset_names.append(dataset_names[-1] + "_full")
+    if dataset_names[0] == "":
+        print("using default fallback dataset")
+        dataset_names = ["mimic_iv_2.2", "mimic_iv_2.2_full"]
+
     print(model_name)
     print(dataset_names, "\n" * 3)
 
@@ -63,6 +79,7 @@ for model_name in models:
             )
 
             if savepath.joinpath(part).exists():
+                print("already encoded, skipping")
                 continue
 
             datapath = root_dir.joinpath("data", "datasets", dataset_name, part)
@@ -75,12 +92,12 @@ for model_name in models:
             if not is_behrt:
                 encodings = model.encode(list(data["previous_diagnoses"].values))
             else:
-                encodings = encoder.encode(
+                encodings = model.encode(
                     data["previous_diagnoses"],
                     data["age_ids"],
                     data["pos_ids"],
                     data["seg_ids"],
-                    data["seg_ids_alt"],
+                    data["alt_seg_ids"],
                 )
 
             data_with_encodings = pd.concat(
