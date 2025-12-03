@@ -96,7 +96,12 @@ save_path = root_dir.joinpath("data", "results", "ehrshot_stats", "shap")
 save_path.mkdir(parents=True, exist_ok=True)
 
 with open(save_path.joinpath("forest.pkl"), "rb") as f:
-    shap_values_alt = pickle.load(f)
+    shap_values = pickle.load(f)
 # %%
 
-shap.plots.text(shap_values_alt[151])
+shap.plots.text(shap_values[151])
+
+# %%
+html = shap.plots.text(shap_values[151], display=False)
+with open("shap_text_explanation.html", "w", encoding="utf-8") as f:
+    f.write(html)
