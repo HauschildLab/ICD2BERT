@@ -238,9 +238,9 @@ class Pat2VecEncoder:
             codes = val.split(" ")
             if self.only_d_10:
                 diag_10 = filter(lambda x: "d_10_" in x, codes)
+                diag_10 = map(lambda x: x.replace("d_10_", ""), diag_10)
             else:
                 diag_10 = codes
-            # icd = map(lambda x: x.replace("d_10_", ""), diag_10)
             icds.append(diag_10)
 
         embeddings = torch.Tensor(
