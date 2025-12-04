@@ -225,3 +225,67 @@ for task in results_table["task"].unique():
     task_table[task] = task_table["display"]
 
     table = pd.concat([table, task_table[[task]]], axis=1)
+
+
+# %% datasets code types
+
+# icd 10 diag, proc, icd 9 diag, proc, other
+# mimic, kithrust, ehrshot
+
+code_type_columns = [
+    ("ICD 10", "Diagnosis"),
+    ("ICD 10", "Procedure"),
+    ("ICD 9", "Diagnosis"),
+    ("ICD 9", "Procedure"),
+    # ("", "Other"),
+]
+
+code_type_counts = np.zeros((3, 4), dtype=int)
+code_type_counts = pd.DataFrame(
+    code_type_counts,
+    columns=pd.MultiIndex.from_tuples(code_type_columns),
+    index=["MIMIC", "KI-Thrust", "EHRSHOT"],
+)
+code_type_counts.loc["MIMIC", :] = [1031021, 104466, 1851996, 277120]  # , 0]
+code_type_counts.loc["KI-Thrust", :] = [44020813, 0, 0, 0]  # , 0]
+code_type_counts.loc["EHRSHOT", :] = [767, 19759, 0, 8468]  # , 41632643]
+
+code_type_precents = code_type_counts.div(code_type_counts.sum(axis=1), axis=0) * 100
+code_type_precents
+# %%
+total_counts = {
+    "MIMIC": code_type_counts.loc["MIMIC"].sum(),
+    "KI-Thrust": code_type_counts.loc["KI-Thrust"].sum(),
+    "EHRSHOT": code_type_counts.loc["EHRSHOT"].sum(),
+}
+
+df = code_type_precents.copy()
+
+fig, ax = plt.subplots(figsize=(9, 6))
+
+x_positions = range(len(df))
+bottom = [0] * len(df)
+
+for icd_type, category in df.columns:
+    values = df[(icd_type, category)]
+    ax.bar(df.index, values, bottom=bottom, label=f"{icd_type} - {category}")
+    bottom = [b + v for b, v in zip(bottom, values)]
+
+for i, dataset in enumerate(df.index):
+    total = total_counts[dataset]
+    ax.text(
+        i,
+        101,
+        f"{total:,}",
+        ha="center",
+        va="bottom",
+        fontsize=10,
+    )
+
+ax.set_title("ICD Category Distribution per Dataset")
+ax.set_ylabel("Percent of Codes")
+ax.set_ylim(0, 110)
+ax.legend(title="Code Type & Category", bbox_to_anchor=(1.05, 1))
+
+plt.tight_layout()
+plt.show()
