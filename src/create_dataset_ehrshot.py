@@ -12,6 +12,25 @@ data_icd = data[data["code"].map(lambda code: "ICD" in code.upper())].copy()
 mimic_vocab_path = root_dir.joinpath("data", "datasets", "mimic_iv_2.2", "vocab.csv")
 mimic_vocab = pd.read_csv(mimic_vocab_path, header=None)
 # %%
+
+other_code = lambda code: "ICD" not in code
+icd09proc = lambda code: "ICD9Proc" in code
+icd10diag = lambda code: "ICDO3" in code
+icd10proc = lambda code: "ICD10PCS" in code
+
+code_filter_funks = [
+    ("other", other_code),
+    ("ICD10Proc", icd10proc),
+    ("ICD10DIAG", icd10diag),
+    ("ICD9Proc", icd09proc),
+]
+
+for code_type, filter_funk in code_filter_funks:
+    count = data["code"].map(filter_funk).sum()
+    print(code_type, count)
+
+
+# %%
 icd_lookup = set(mimic_vocab[0])
 
 
