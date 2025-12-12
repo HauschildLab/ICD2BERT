@@ -41,6 +41,8 @@ models_and_colors = [
     ["bert_240_mimic_iv_2.2", "#1E88E5"],
     ["beHrt_240", "#D81B60"],
     ["med-bert_240", "#FFC107"],
+    ["pat2vec_240", "#004D40"],
+    ["categorical", "#808080"],
 ]
 
 all_results = {}
@@ -147,7 +149,7 @@ fig.legend(
     frameon=False,
 )
 
-plt.savefig("../data/results/tables_and_figures/ehrshot_bert_vs_behrt_vs_.pdf")
+plt.savefig("../data/results/tables_and_figures/ehrshot_berts_categorical_pat2vec.pdf")
 plt.show()
 
 
@@ -218,7 +220,7 @@ results_table = results_table.set_index(["dataset", "dataset_variation", "encode
 
 results_table
 
-table = None
+table: pd.DataFrame = None
 
 for task in results_table["task"].unique():
     task_table = results_table[results_table["task"] == task].copy()
@@ -226,6 +228,31 @@ for task in results_table["task"].unique():
 
     table = pd.concat([table, task_table[[task]]], axis=1)
 
+# %%
+mimic_ablation_table = table.xs(key="bert_240", level="encoder")
+
+level = table.index.get_level_values("encoder")
+mask = level.str.contains("bert_240_mimic") | (level == "bert_240_ki-thrust")
+ki_thrust_ablation_table = table[mask]
+
+wanted = [
+    "bert_240_ki-thrust",
+    "bert_240_mimic",
+    "pat2vec_base",
+    "pat2vec_240_ki-thrust",
+    "pat2vec_240_mimic",
+    "categorical",
+    "bert_768_mimic",
+    "bert_768_ki-thrust",
+]
+ki_thrust_table = table[table.index.get_level_values("encoder").isin(wanted)]
+ki_thrust_table = ki_thrust_table.xs(key="ki_thrust", level="dataset")
+
+unwanted = [
+    "bert_768",
+]
+
+mimic_table = table.xs(key="mimic_iv_2.2_full", level="dataset_variation")
 
 # %% datasets code types
 
@@ -237,21 +264,29 @@ code_type_columns = [
     ("ICD 10", "Procedure"),
     ("ICD 9", "Diagnosis"),
     ("ICD 9", "Procedure"),
-    # ("", "Other"),
+    ("", "Other"),
 ]
 
-code_type_counts = np.zeros((3, 4), dtype=int)
+code_type_counts = np.zeros((3, 5), dtype=int)
 code_type_counts = pd.DataFrame(
     code_type_counts,
     columns=pd.MultiIndex.from_tuples(code_type_columns),
     index=["MIMIC", "KI-Thrust", "EHRSHOT"],
 )
-code_type_counts.loc["MIMIC", :] = [1031021, 104466, 1851996, 277120]  # , 0]
-code_type_counts.loc["KI-Thrust", :] = [44020813, 0, 0, 0]  # , 0]
-code_type_counts.loc["EHRSHOT", :] = [767, 19759, 0, 8468]  # , 41632643]
+code_type_counts.loc["MIMIC", :] = [1031021, 104466, 1851996, 277120, 0]
+code_type_counts.loc["KI-Thrust", :] = [44020813, 0, 0, 0, 0]
+code_type_counts.loc["EHRSHOT", :] = [767, 19759, 0, 8468, 41632643]
 
 code_type_precents = code_type_counts.div(code_type_counts.sum(axis=1), axis=0) * 100
 code_type_precents
+# %%
+row_totals = code_type_counts.sum(axis=1)
+percentages = code_type_counts.div(row_totals, axis=0) * 100
+
+formatted = (
+    code_type_counts.astype(str) + " (" + percentages.round(2).astype(str) + "%)"
+)
+formatted
 # %%
 total_counts = {
     "MIMIC": code_type_counts.loc["MIMIC"].sum(),
