@@ -267,12 +267,11 @@ class CategoricalEncoder_v2:
             "p_09": "proc_9_categories.csv",
         }
 
-        self.translators = {}
+        self.translator = {}
+        self.categories = []
         for code_type, filename in code_category_to_file.items():
-            self.data = pd.read_csv(datapath.joinpath(filename))
-            self.translator = {}
-            self.categories = []
-            for _, row in self.data.iterrows():
+            data = pd.read_csv(datapath.joinpath(filename))
+            for _, row in data.iterrows():
                 category = f"{code_type}_{row['start']}-{row['end']}"
                 self.categories.append(category)
                 if "d_" in code_type:
@@ -293,8 +292,6 @@ class CategoricalEncoder_v2:
                 elif "p_" in code_type:
                     self.translator[f"{code_type}_{row['start']}"] = category
 
-            self.translators[code_type] = (self.translator, self.categories)
-
     def to_int(self, code):
         try:
             return int(code[6:8])
@@ -306,16 +303,18 @@ class CategoricalEncoder_v2:
 
     def encode(self, text: List[str]) -> pd.DataFrame:
         results = pd.DataFrame(
-            np.zeros((len(text), len(self.data)), dtype=int),
+            np.zeros((len(text), len(self.categories)), dtype=int),
             columns=self.categories,
         )
         for i, sentence in enumerate(text):
             codes = set()
-            words = list(filter(lambda x: x.startswith("d_10_"), sentence.split()))
-            letters = list(map(lambda x: x[5], words))
-            numbers = list(map(lambda x: self.to_int(x), words))
-            for letter, number in zip(letters, numbers):
-                codes.add(self.translator.get((letter, number)))
+            words = sentence.split()
+            for word in words:
+                if "p_" in word:
+                    word = word[:7]
+                elif "d_" in word:
+                    word = word[:8]
+                codes.add(self.translator.get(word))
 
             if None in codes:
                 codes.remove(None)
