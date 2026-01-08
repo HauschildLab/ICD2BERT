@@ -249,6 +249,81 @@ class Pat2VecEncoder:
         return pd.DataFrame(embeddings)
 
 
+class CategoricalEncoder_v2:
+    def __init__(self, categories_path: Path = None) -> None:
+        datapath = (
+            categories_path.parent
+            if categories_path is not None
+            else root_dir.joinpath(
+                "data",
+                "models",
+                "categorical",
+            )
+        )
+        code_category_to_file = {
+            "d_10": "icd_categories.csv",
+            "d_09": "diag_9_categories.csv",
+            "p_10": "proc_10_categories.csv",
+            "p_09": "proc_9_categories.csv",
+        }
+
+        self.translators = {}
+        for code_type, filename in code_category_to_file.items():
+            self.data = pd.read_csv(datapath.joinpath(filename))
+            self.translator = {}
+            self.categories = []
+            for _, row in self.data.iterrows():
+                category = f"{code_type}_{row['start']}-{row['end']}"
+                self.categories.append(category)
+                if "d_" in code_type:
+                    letter = row["start"][0]
+                    start_num = int(row["start"][1:])
+                    end_num = int(row["end"][1:])
+
+                    if letter == row["end"][0]:
+                        for i in range(start_num, end_num + 1):
+                            self.translator[f"{code_type}_{letter}{i:02d}"] = category
+                    else:
+                        for i in range(start_num, 100):
+                            self.translator[f"{code_type}_{letter}{i:02d}"] = category
+                        for i in range(0, end_num + 1):
+                            self.translator[f"{code_type}_{row['end'][0]}{i:02d}"] = (
+                                category
+                            )
+                elif "p_" in code_type:
+                    self.translator[f"{code_type}_{row['start']}"] = category
+
+            self.translators[code_type] = (self.translator, self.categories)
+
+    def to_int(self, code):
+        try:
+            return int(code[6:8])
+        except:
+            try:
+                return int(code[6])
+            except:
+                return -1
+
+    def encode(self, text: List[str]) -> pd.DataFrame:
+        results = pd.DataFrame(
+            np.zeros((len(text), len(self.data)), dtype=int),
+            columns=self.categories,
+        )
+        for i, sentence in enumerate(text):
+            codes = set()
+            words = list(filter(lambda x: x.startswith("d_10_"), sentence.split()))
+            letters = list(map(lambda x: x[5], words))
+            numbers = list(map(lambda x: self.to_int(x), words))
+            for letter, number in zip(letters, numbers):
+                codes.add(self.translator.get((letter, number)))
+
+            if None in codes:
+                codes.remove(None)
+            results.loc[i, list(codes)] = 1
+
+        return results
+
+
 class CategoricalEncoder:
     def __init__(self, categories_path=None) -> None:
         datapath = (
@@ -304,7 +379,7 @@ class CategoricalEncoder:
 if __name__ == "__main__":
 
     # encoder = BertEncoder(root_dir.joinpath("data", "models", "icbert_240", "final"))
-    encoder = CategoricalEncoder()
+    encoder = CategoricalEncoder_v2()
     res = encoder.encode(
         [
             "d_10_T1404 d_10_I82532 d_10_Z7901 d_10_Z86711 d_10_S0628 d_10_I872 d_10_F329 d_10_E669 d_10_Z6834 d_10_Z590 ",
