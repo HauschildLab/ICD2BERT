@@ -2,6 +2,8 @@ data/
 *.out
 *.sh
 venv
+!data/models/
+!data/models/categorical/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
