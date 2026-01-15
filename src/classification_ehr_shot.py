@@ -195,7 +195,7 @@ def grid_search(
     task_type="boolean",
 ):
 
-    all_classes = list(Y_test["Y_0"].unique())
+    all_classes = list(Y_test[Y_test.columns[0]].unique())
 
     if task_type != task_types.MULTILABEL.value:
         Y_train = Y_train.values.ravel()
