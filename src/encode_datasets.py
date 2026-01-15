@@ -1,5 +1,11 @@
 # %%
-from encoder import BertEncoder, Pat2VecEncoder, BehrtEncoder, CategoricalEncoder
+from encoder import (
+    BertEncoder,
+    Pat2VecEncoder,
+    BehrtEncoder,
+    CategoricalEncoder,
+    CategoricalEncoder_v2,
+)
 import pandas as pd
 import os
 from const import root_dir
@@ -15,6 +21,7 @@ models = [
     if p.is_dir()
     # if "bert_" in p.name or "pat2vec_240" in p.name
 ]
+models.append("categorical_v2")
 
 print(models)
 # %%
@@ -42,6 +49,8 @@ for model_name in models:
     elif "pat2vec_" in model_name:
         encoder_path = models_path.joinpath(model_name, "best.model")
         model = Pat2VecEncoder(str(encoder_path))
+    elif "categorical_v2" in model_name:
+        model = CategoricalEncoder_v2(models_path.joinpath("categorical"))
     elif "categorical" in model_name:
         model = CategoricalEncoder(
             models_path.joinpath(model_name, "icd_categories.csv")
@@ -51,6 +60,7 @@ for model_name in models:
         "ki_thrust" in model_name
         or "pat2vec_base" in model_name
         or "_sep_" in model_name
+        or "categorical" in model_name
         or is_behrt
     ):
         dataset_names = ["mimic_iv_2.2", "mimic_iv_2.2_full"]

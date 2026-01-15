@@ -252,7 +252,7 @@ class Pat2VecEncoder:
 class CategoricalEncoder_v2:
     def __init__(self, categories_path: Path = None) -> None:
         datapath = (
-            categories_path.parent
+            categories_path
             if categories_path is not None
             else root_dir.joinpath(
                 "data",
