@@ -153,45 +153,45 @@ def make_seg_ids_alt(icd_codes):
     return " ".join(str(x) for x in seg_ids)
 
 
-# %%
-has_data_count = 0
-no_data_count = 0
+# # %%
+# has_data_count = 0
+# no_data_count = 0
 
-with open(
-    root_dir.joinpath(
-        "data", "EHRSHOT_ASSETS", "benchmark", "guo_icu", "all_shots_data.json"
-    ),
-    "r",
-) as f:
-    data_shots = json.load(f)
+# with open(
+#     root_dir.joinpath(
+#         "data", "EHRSHOT_ASSETS", "benchmark", "guo_icu", "all_shots_data.json"
+#     ),
+#     "r",
+# ) as f:
+#     data_shots = json.load(f)
 
-    assert isinstance(data_shots, dict)
+#     assert isinstance(data_shots, dict)
 
-    for benchmark_name, benchmark in data_shots.items():
-        for shot_size, shot in benchmark.items():
-            if shot_size == "-1":
-                continue
-            for repetition_id, repetition in shot.items():
-                for data_split in ["train"]:
-                    patient_ids = repetition[f"patient_ids_{data_split}_k"]
-                    patient_times = repetition[f"label_times_{data_split}_k"]
+#     for benchmark_name, benchmark in data_shots.items():
+#         for shot_size, shot in benchmark.items():
+#             if shot_size == "-1":
+#                 continue
+#             for repetition_id, repetition in shot.items():
+#                 for data_split in ["train"]:
+#                     patient_ids = repetition[f"patient_ids_{data_split}_k"]
+#                     patient_times = repetition[f"label_times_{data_split}_k"]
 
-                for id, time in zip(patient_ids, patient_times):
-                    time = pd.to_datetime(time)
+#                 for id, time in zip(patient_ids, patient_times):
+#                     time = pd.to_datetime(time)
 
-                    num_samples = len(
-                        data_icd[
-                            (data_icd["start"] <= time) & (data_icd["patient_id"] == id)
-                        ]
-                    )
-                    if num_samples > 0:
-                        has_data_count += 1
-                    else:
-                        no_data_count += 1
+#                     num_samples = len(
+#                         data_icd[
+#                             (data_icd["start"] <= time) & (data_icd["patient_id"] == id)
+#                         ]
+#                     )
+#                     if num_samples > 0:
+#                         has_data_count += 1
+#                     else:
+#                         no_data_count += 1
 
-print(
-    f"{has_data_count=}, {no_data_count=}, data_retained={100*has_data_count/(has_data_count + no_data_count):.1f}%"
-)
+# print(
+#     f"{has_data_count=}, {no_data_count=}, data_retained={100*has_data_count/(has_data_count + no_data_count):.1f}%"
+# )
 
 
 # %%
@@ -239,12 +239,16 @@ for task in benchmarks_path.iterdir():
         )
 
         icd_codes = " ".join(relevant_icd_data["mimic_code"])[6:].strip()
+        timestamps = ' '.join(relevant_icd_data["start"].astype(str))
+        og_codes = ' '.join(relevant_icd_data["code"])
         age_ids = " ".join(" ".join(list(relevant_icd_data["age"])).split(" ")[1:])
         pos_ids = make_pos_ids(icd_codes)
         seg_ids = make_seg_ids(icd_codes)
         seg_ids_alt = make_seg_ids_alt(icd_codes)
 
         task_labels.loc[index, "icd_codes"] = icd_codes
+        task_labels.loc[index, "timestamps"] = timestamps
+        task_labels.loc[index, "og_codes"] = og_codes
         task_labels.loc[index, "age_ids"] = age_ids
         task_labels.loc[index, "pos_ids"] = pos_ids
         task_labels.loc[index, "seg_ids"] = seg_ids
