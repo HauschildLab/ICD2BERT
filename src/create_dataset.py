@@ -23,7 +23,7 @@ def has_rehosp(admissions):
 def create_dataset():
 
     mimic_version = "mimic_iv_2.2"
-    base_mimic_path = root_dir.joinpath("data", mimic_version, "hosp")
+    base_mimic_path = root_dir.joinpath("data", mimic_version.replace("_", "-"), "hosp")
 
     data_procedures = pd.read_csv(
         base_mimic_path.joinpath("procedures_icd.csv.gz")
