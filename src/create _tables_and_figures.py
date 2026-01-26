@@ -6,6 +6,29 @@ from matplotlib import pyplot as plt
 import matplotlib.axes
 import numpy as np
 
+task_2_name: Dict[str, str] = {
+    # Operational outcomes
+    "guo_los": "Long LOS",
+    "guo_readmission": "30-Day Readmission",
+    "guo_icu": "ICU Admission",
+    # Anticipating lab test results
+    "lab_thrombocytopenia": "Thrombocytopenia",
+    "lab_hyperkalemia": "Hyperkalemia",
+    "lab_hypoglycemia": "Hypoglycemia",
+    "lab_hyponatremia": "Hyponatremia",
+    "lab_anemia": "Anemia",
+    # Assignment of new diagnoses
+    "new_hypertension": "Hypertension",
+    "new_hyperlipidemia": "Hyperlipidemia",
+    "new_pancan": "Pancreatic Cancer",
+    "new_celiac": "Celi ac",
+    "new_lupus": "Lupus",
+    "new_acutemi": "Acute MI",
+    # Anticipating chest x-ray findings
+    "chexpert": "Chest X-Ray",
+}
+
+
 name_2_type: Dict[str, str] = {
     # Operational outcomes
     "Long LOS": "Operational Outcomes",
@@ -42,13 +65,19 @@ models_and_colors = [
     ["beHrt_240", "#D81B60"],
     ["med-bert_240", "#FFC107"],
     ["pat2vec_240", "#004D40"],
-    ["categorical", "#808080"],
+    ["categorical_v2", "#808080"],
 ]
 
+model_fancy_and_colors = [
+    ["bert", "#1E88E5"],
+    ["beHrt", "#D81B60"],
+    ["med-bert", "#FFC107"],
+    ["pat2vec", "#004D40"],
+    ["categorical", "#808080"],
+]
 all_results = {}
 
 for model, model_color in models_and_colors:
-    # model = "bert_240_mimic_iv_2.2"
 
     task_paths = list(ehr_shot_path.joinpath(model).iterdir())
 
@@ -80,6 +109,8 @@ for model, model_color in models_and_colors:
     results = {}
 
     for task_path in task_paths:
+        if "chexpert" in str(task_path) and model == "categorical_v2":
+            continue
         if "Chest X-Ray" in task_path.name:
             results[task_path.name] = {}
             for task_index in range(14):
@@ -87,7 +118,10 @@ for model, model_color in models_and_colors:
                     task_path, task_index=task_index
                 )
         else:
-            results[task_path.name] = get_results(task_path)
+            if model == "categorical_v2":
+                results[task_2_name[task_path.name]] = get_results(task_path)
+            else:
+                results[task_path.name] = get_results(task_path)
 
     all_results[model] = {"color": model_color, "results": results}
 
@@ -112,9 +146,10 @@ def get_shot_stats(shot_stats_raw: Dict):
 
 
 for model_name, model_stats in all_results.items():
-    plot_lines = {key: [] for key in task_type_2_ax.keys()}
-    # if "beHrt" in model_name:
+    # if model_name != "categorical_v2":
     #     continue
+
+    plot_lines = {key: [] for key in task_type_2_ax.keys()}
     for task, task_results in model_stats["results"].items():
         if "Chest X-Ray" in task:
             for task_id, task_id_results in task_results.items():
@@ -123,6 +158,11 @@ for model_name, model_stats in all_results.items():
             plot_lines[name_2_type[task]].append(get_shot_stats(task_results))
 
     for task_type, (ax_x, ax_y) in task_type_2_ax.items():
+        if (
+            task_type == "Anticipating Chest X-ray Findings"
+            and model_name == "categorical_v2"
+        ):
+            continue
         current_ax = axs[ax_x, ax_y]
         print(task_type, ax_x, ax_y)
         assert isinstance(current_ax, matplotlib.axes.Subplot)
@@ -132,13 +172,13 @@ for model_name, model_stats in all_results.items():
         current_ax.set_xscale("log")
         current_ax.set_xticks(X, [str(size) for size in shot_sizes])
         Ys = np.array(plot_lines[task_type]).T
-
+        print(task, Ys.shape)
         current_ax.plot(X, Ys, alpha=0.25, color=model_stats["color"])
         current_ax.plot(X, Ys.mean(axis=1), color=model_stats["color"], marker="o")
 
         fig.legend()
 
-for name, color in models_and_colors:
+for name, color in model_fancy_and_colors:
     plt.scatter([], [], color=color, label=name)
 
 fig.legend(
@@ -150,6 +190,7 @@ fig.legend(
 )
 
 plt.savefig("../data/results/tables_and_figures/ehrshot_berts_categorical_pat2vec.pdf")
+plt.savefig("../data/results/tables_and_figures/ehrshot_berts_categorical_pat2vec.png")
 plt.show()
 
 
@@ -168,9 +209,19 @@ for dataset in ["mimic", "ki_thrust"]:
         for dataset_variation in task_path.iterdir():
             for encoder in dataset_variation.iterdir():
                 for resample_seed in range(10):
-                    raw_data = pd.read_csv(
-                        encoder.joinpath(f"stats_resample_seed_{resample_seed}.csv")
-                    )
+                    try:
+                        raw_data = pd.read_csv(
+                            encoder.joinpath(f"stats_resample_seed_{resample_seed}.csv")
+                        )
+                    except FileNotFoundError:
+                        if encoder.name == "categorical_v2":
+                            continue
+                        raw_data = pd.read_csv(
+                            encoder.joinpath(
+                                f"stats_resample_seed_{resample_seed+10}.csv"
+                            )
+                        )
+
                     data = raw_data[
                         (raw_data["model"] == eval_model)
                         & (raw_data["dataset"] == "test")
@@ -210,7 +261,7 @@ mimic_ki_thrust_results["std"] = stds
 
 mimic_ki_thrust_results["raw_metric"] = mimic_ki_thrust_results[eval_stat]
 mimic_ki_thrust_results["display"] = mimic_ki_thrust_results.apply(
-    lambda row: f"{row["mean"]:.2f}±{row["std"]:.2f}", axis=1
+    lambda row: f"{row['mean']:.2f}±{row['std']:.2f}", axis=1
 )
 # %%
 results_table = mimic_ki_thrust_results.copy()
@@ -228,6 +279,166 @@ for task in results_table["task"].unique():
 
     table = pd.concat([table, task_table[[task]]], axis=1)
 
+# %%
+
+
+def encoder_name_to_stats(name: str) -> dict:
+    res = {}
+    if "240" in name or name == "categorical" or name == "bert_base":
+        res["dimensionality"] = 240
+    elif "768" in name:
+        res["dimensionality"] = 768
+    elif "636" in name:
+        res["dimensionality"] = 636
+    elif "640" in name or name == "categorical_v2":
+        res["dimensionality"] = 640
+    elif "base" in name:
+        res["dimensionality"] = 10
+
+    if "med-bert" in name:
+        res["model type"] = "med-bert"
+    elif "bert" in name:
+        res["model type"] = "bert"
+    elif "beHrt" in name:
+        res["model type"] = "beHrt"
+    elif "pat2vec" in name:
+        res["model type"] = "pat2vec"
+    elif "categorical" in name:
+        res["model type"] = "categorical"
+
+    if "ki-thrust" in name or "ki_thrust" in name:
+        res["training dataset"] = "ki_thrust"
+    elif ("base" in name or "categorical" in name) and "bert" not in name:
+        res["training dataset"] = "None"
+    else:
+        res["training dataset"] = "mimic"
+
+    return res
+
+
+deconstructed_encoder_names = (
+    table.reset_index()["encoder"].apply(encoder_name_to_stats).apply(pd.Series)
+)
+
+table_decon = pd.concat([table.reset_index(), deconstructed_encoder_names], axis=1)
+table_decon["evaluation dataset"] = table_decon["dataset"]
+
+# %% mimic table
+
+mimic_results = table_decon[
+    (table_decon["evaluation dataset"] == "mimic")
+    & (
+        (table_decon["dataset_variation"] == "mimic_iv_2.2_full")
+        | (table_decon["dataset_variation"] == "ki_thrust")
+    )
+]
+mimic_results = mimic_results[mimic_results["encoder"] != "bert_base"]
+
+mimic_results = mimic_results[
+    [
+        "training dataset",
+        "evaluation dataset",
+        "model type",
+        "dimensionality",
+        "future_disease",
+        "mortality",
+        "rehospitalization",
+    ]
+].sort_values(by=["model type", "dimensionality", "training dataset"])
+
+mimic_results.to_latex(
+    "../data/results/tables_and_figures/mimic_results_table.tex",
+    index=False,
+    sparsify=False,
+)
+
+# %% ki thrust table
+
+thrust_results = table_decon[
+    (table_decon["evaluation dataset"] == "ki_thrust")
+    & (
+        (table_decon["dataset_variation"] == "mimic_iv_2.2_full")
+        | (table_decon["dataset_variation"] == "ki_thrust")
+    )
+]
+
+remove_encoders = [
+    "bert_240_mimic_10",
+    "bert_240_mimic_diag",
+    "bert_240_mimic_diag_cut8",
+    "bert_240_mimic_diag_10",
+    "bert_240_mimic_diag_cut7",
+]
+
+for encoder in remove_encoders:
+    thrust_results = thrust_results[thrust_results["encoder"] != encoder]
+
+
+thrust_results = thrust_results[
+    [
+        "training dataset",
+        "evaluation dataset",
+        "model type",
+        # "encoder",
+        "dimensionality",
+        "future_disease",
+        "mortality",
+        "rehospitalization",
+    ]
+].sort_values(by=["model type", "dimensionality", "training dataset"])
+
+thrust_results.to_latex(
+    "../data/results/tables_and_figures/ki_thrust_results_table.tex",
+    index=False,
+    sparsify=False,
+)
+
+thrust_results
+
+# %% ablation table
+
+
+def is_ablation(dataset_variation: str) -> bool:
+    return "mimic" in dataset_variation and dataset_variation != "mimic_iv_2.2_full"
+
+
+mimic_ablation = table_decon[
+    (table_decon["evaluation dataset"] == "mimic")
+    & table_decon["dataset_variation"].apply(is_ablation)
+]
+
+full_model = table_decon.loc[8, :].to_frame().T
+# add full model row to ablation table
+mimic_ablation = pd.concat([mimic_ablation, full_model], axis=0, ignore_index=True)
+
+mimic_ablation["ablation"] = mimic_ablation["dataset_variation"].apply(
+    lambda x: x.replace("mimic_iv_2.2_", "")
+    .replace("mimic_iv_2.2_full", "full model")
+    .replace("_full", "")
+)
+
+# mimic_ablation = pd.concat([mimic_ablation, table_decon.loc[8,:]], axis=0)
+mimic_ablation = mimic_ablation[
+    [
+        # "training dataset",
+        # "evaluation dataset",
+        # "model type",
+        # "encoder",
+        "ablation",
+        # "dimensionality",
+        "future_disease",
+        "mortality",
+        "rehospitalization",
+    ]
+].sort_values(by=["ablation"], key=lambda x: x.str.len())
+
+mimic_ablation.to_latex(
+    "../data/results/tables_and_figures/mimic_ablation_table.tex",
+    index=False,
+    sparsify=False,
+)
+
+mimic_ablation
 # %%
 mimic_ablation_table = table.xs(key="bert_240", level="encoder")
 
