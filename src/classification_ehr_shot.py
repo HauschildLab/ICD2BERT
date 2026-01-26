@@ -8,7 +8,8 @@ from tqdm import tqdm
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.multioutput import MultiOutputClassifier
-from sklearn.dummy import DummyClassifier
+
+# from sklearn.dummy import DummyClassifier
 from sklearn.metrics import (
     f1_score,
     accuracy_score,
@@ -19,11 +20,13 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import train_test_split
 from sklearn.utils import resample
+import argparse
 
 from const import root_dir
 
 from typing import Dict
-from encoder import BertEncoder, CategoricalEncoder, Pat2VecEncoder, BehrtEncoder
+
+# from encoder import BertEncoder, CategoricalEncoder, Pat2VecEncoder, BehrtEncoder
 import json
 from enum import Enum
 
@@ -347,234 +350,219 @@ if __name__ == "__main__":
         "lab_anemia": "multiclass",
         "chexpert": "multilabel",
     }
-    model_path = root_dir.joinpath("data", "models")
-    encoder_paths = [
-        model_path.joinpath("beHrt_240", "checkpoint-55700"),
-        model_path.joinpath("bert_240_ki_thrust", "checkpoint-0"),
-        model_path.joinpath("bert_240_mimic_iv_2.2", "checkpoint-115800"),
-        model_path.joinpath("bert_768_ki_thrust", "checkpoint-0"),
-        model_path.joinpath("bert_base_mimic_sep_240", "checkpoint-116000"),
-        model_path.joinpath("categorical", "icd_categories.csv"),
-        model_path.joinpath("med-bert_240", "checkpoint-55700"),
-        model_path.joinpath("pat2vec_240", "best.model"),
-        model_path.joinpath("pat2vec_240_ki_thrust", "best.model"),
-    ]
 
-    for encoder_path in (
-        encoder_loop := tqdm(encoder_paths, desc="Encoder:", position=0)
-    ):
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--task",
+        type=str,
+        # default="guo_icu",
+        default="chexpert",
+        help="EHRSHOT task to run classification on",
+    )
 
-        encoder_name = encoder_path.parent.name
+    parser.add_argument(
+        "--encoder",
+        type=str,
+        default="categorical_v2",
+        help="Encoder to use for classification",
+    )
+    parser.add_argument(
+        "--shuffle_seed",
+        type=int,
+        default=0,
+        help="Resample seed for classification",
+    )
+    parser.add_argument(
+        "--chexpert_label",
+        type=int,
+        default=0,
+        help="CheXpert label to use for classification",
+    )
 
-        is_behrt = False
-        if "behrt" in encoder_name.lower() or "med-bert" in encoder_name.lower():
-            is_behrt = True
-            encoder = BehrtEncoder(encoder_path, device=torch_directml.device())
-        elif "categorical" in encoder_name.lower():
-            encoder = CategoricalEncoder(encoder_path)
-        elif "pat" in encoder_name.lower():
-            encoder = Pat2VecEncoder(str(encoder_path))
-        else:
-            encoder = BertEncoder(encoder_path, device=torch_directml.device())
+    args = parser.parse_args()
+    task = args.task
 
-        encoder_loop.set_postfix_str(encoder_name)
-        for task, task_name in (
-            task_loop := tqdm(task_2_name.items(), desc="TASK", position=1, leave=False)
-        ):
-            # if task != "guo_icu":
-            #     continue
-            task_loop.set_postfix_str(task_name)
+    data_dir = root_dir.joinpath(
+        "data", "datasets", "EHRSHOT", task, "encoded", args.encoder
+    )
+    save_dir = root_dir.joinpath(
+        "data",
+        "results",
+        "ehrshot_stats",
+        args.encoder,
+        task,
+    )
 
-            data_dir = root_dir.joinpath("data", "datasets", "EHRSHOT", task)
-            save_dir = root_dir.joinpath(
-                "data",
-                "results",
-                "ehrshot_stats",
-                encoder_path.parent.name,
-                task_name,
+    data_splits = ["train.csv", "val.csv", "test.csv"]
+    datas = {}
+
+    for data_split in data_splits:
+        data = pd.read_csv(data_dir.joinpath(data_split))
+        data = data.iloc[:, 1:]
+
+        if task_2_value_type[task] == task_types.MULTILABEL.value:
+            target = (
+                data["value"]
+                .map(lambda value: list(f"{value:014b}"))
+                .apply(pd.Series)
+                .add_prefix("Y_")
             )
+            print(target.head())
+            target = pd.DataFrame(
+                target[f"Y_{args.chexpert_label}"].astype(int)
+            ).rename(columns={f"Y_{args.chexpert_label}": "Y_0"})
+            is_positive = lambda value: value > 0
 
-            if save_dir.joinpath("finished_indicator").exists():
-                # print(f"MODEL {encoder_name} AND TASK {task_name} ALREADY EVALUATED")
-                continue
+        elif task_2_value_type[task] == task_types.MULTICLASS.value:
+            is_positive = lambda value: value > 0
+            target = pd.DataFrame({"Y_0": data["value"]})
+        else:
+            is_positive = lambda value: value
+            target = pd.DataFrame({"Y_0": data["value"].astype(int)})
+        data["is_positive"] = target["Y_0"].apply(is_positive)
 
-            # print(task_name)
+        data = pd.concat([data, target.astype(int)], axis=1)
+        data = data.sample(frac=1, random_state=0).sort_values(by="is_positive")
 
-            data_splits = ["train.csv", "val.csv", "test.csv"]
-            datas = {}
+        datas[data_split] = data
 
-            for data_split in data_splits:
-                data = pd.read_csv(data_dir.joinpath(data_split))
-                data = data.iloc[:, 1:]
+    if task_2_value_type[task] == task_types.MULTILABEL.value:
+        task_2_value_type[task] = task_types.BINARY.value
 
-                if task_2_value_type[task] == task_types.MULTILABEL.value:
-                    target = (
-                        data["value"]
-                        .map(lambda value: list(f"{value:014b}"))
-                        .apply(pd.Series)
-                        .add_prefix("Y_")
-                    )
+    shuffle_seed = args.shuffle_seed
 
-                    is_positive = lambda value: value != 8192
+    data_train_full = (
+        datas["train.csv"]
+        .sample(frac=1, random_state=shuffle_seed)
+        .sort_values(by="is_positive")
+    )
+    data_val_full = (
+        datas["val.csv"]
+        .sample(frac=1, random_state=shuffle_seed)
+        .sort_values(by="is_positive")
+    )
+    data_test = datas["test.csv"]
 
-                elif task_2_value_type[task] == task_types.MULTICLASS.value:
-                    is_positive = lambda value: value > 0
-                    target = pd.DataFrame({"Y_0": data["value"]})
-                else:
-                    is_positive = lambda value: value
-                    target = pd.DataFrame({"Y_0": data["value"].astype(int)})
-                data["is_positive"] = data["value"].apply(is_positive)
+    for shot_size in (
+        shot_loop := tqdm(
+            [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 128, -1],
+            desc="SHOT SIZE",
+            position=0,
+            leave=False,
+        )
+    ):
+        shot_loop.set_postfix_str(shot_size)
 
-                if is_behrt:
-                    encoding = encoder.encode(
-                        data["icd_codes"],
-                        data["age_ids"],
-                        data["pos_ids"],
-                        data["seg_ids"],
-                        data["seg_ids_alt"],
-                    ).add_prefix("X_")
-                else:
-                    encoding = encoder.encode(data["icd_codes"]).add_prefix("X_")
+        results = None
+        if shot_size == -1:
+            data_train_full = data_train_full.sample(
+                frac=1, random_state=shuffle_seed, replace=True
+            ).sort_values(by="is_positive")
 
-                data = pd.concat([data, encoding, target.astype(int)], axis=1)
-                data = data.sample(frac=1, random_state=0).sort_values(by="is_positive")
+        shot_save_path = save_dir.joinpath(f"{shot_size}_shot")
 
-                datas[data_split] = data
+        data_train = data_train_full.groupby("is_positive", group_keys=False).head(
+            shot_size
+        )
+        data_val = data_val_full.groupby("is_positive", group_keys=False).head(
+            shot_size
+        )
 
-            for shuffle_seed in tqdm(
-                [0, 1, 2, 3, 4], desc="SHUFFLE SEED", position=2, leave=False
-            ):
-                # print(f"{shuffle_seed=}")
+        X_cols = [col for col in data_train_full.columns if "X_" in col]
+        Y_cols = [col for col in data_train_full.columns if "Y_" in col]
 
-                data_train_full = (
-                    datas["train.csv"]
-                    .sample(frac=1, random_state=shuffle_seed)
-                    .sort_values(by="is_positive")
+        classifiers = {
+            "LogisticRegression": {
+                "model": LogisticRegression,
+                "param_grid": {
+                    "C": [0.01, 0.1, 1, 10, 100],
+                    "penalty": ["l1", "l2"],
+                    "solver": ["saga"],
+                    "class_weight": ["balanced"],
+                    "max_iter": [200],
+                    "random_state": [shuffle_seed],
+                },
+            },
+            "RandomForest": {
+                "model": RandomForestClassifier,
+                "param_grid": {
+                    "n_estimators": [10, 25, 50, 100, 250],
+                    "max_depth": [2, 5, 10, None],
+                    "class_weight": ["balanced"],
+                    "random_state": [shuffle_seed],
+                },
+            },
+        }
+
+        X_train = data_train[X_cols]
+        Y_train = data_train[Y_cols]
+
+        X_val = data_val[X_cols]
+        Y_val = data_val[Y_cols]
+
+        X_test = data_test[X_cols]
+        Y_test = data_test[Y_cols]
+
+        for classifier_name, classifier in classifiers.items():
+            # if classifier_name == "LogisticRegression" and task == "chexpert":
+            #     continue
+
+            res, model = grid_search(
+                classifier["model"],
+                X_train,
+                Y_train,
+                X_val,
+                Y_val,
+                X_test,
+                Y_test,
+                classifier["param_grid"],
+                args.encoder,
+                task_type=task_2_value_type[task],
+            )
+            # except ValueError as e:
+            #     print(
+            #         "valueerror at shot size ",
+            #         shot_size,
+            #         " and shuffle seed ",
+            #         shuffle_seed,
+            #         " discarding",
+            #     )
+            #     continue
+
+            res["resample_seed"] = shuffle_seed
+            res["shot_size"] = shot_size
+
+            results = pd.concat([results, res])
+
+            classifier_save_dir = shot_save_path.joinpath(
+                "classifiers",
+                classifier_name,
+                f"shuffle_seed_{shuffle_seed}",
+                f"shot_size_{shot_size}",
+            )
+            if args.task == "chexpert":
+                classifier_save_dir = classifier_save_dir.joinpath(
+                    f"chexpert_label_{args.chexpert_label}"
                 )
-                data_val_full = (
-                    datas["val.csv"]
-                    .sample(frac=1, random_state=shuffle_seed)
-                    .sort_values(by="is_positive")
+
+            classifier_save_dir.mkdir(parents=True, exist_ok=True)
+            with open(classifier_save_dir.joinpath(f"best_model.pkl"), "wb") as file:
+                pickle.dump(model["model"], file)
+
+            with open(classifier_save_dir.joinpath(f"params.json"), "w") as file:
+                json.dump(model["params"], file, sort_keys=True, indent=4)
+
+        if results is not None:
+            results_save_path = shot_save_path.joinpath(
+                f"stats_shuffle_seed_{shuffle_seed}.csv"
+            )
+            if args.task == "chexpert":
+                results_save_path = shot_save_path.joinpath(
+                    f"chexpert_label_{args.chexpert_label}",
+                    f"stats_shuffle_seed_{shuffle_seed}.csv",
                 )
-                data_test = datas["test.csv"]
+            results_save_path.parent.mkdir(parents=True, exist_ok=True)
+            results.to_csv(results_save_path)
 
-                for shot_size in (
-                    shot_loop := tqdm(
-                        [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 128, -1],
-                        desc="SHOT SIZE",
-                        position=3,
-                        leave=False,
-                    )
-                ):
-                    shot_loop.set_postfix_str(shot_size)
-
-                    results = None
-                    if shot_size == -1:
-                        data_train_full = data_train_full.sample(
-                            frac=1, random_state=shuffle_seed, replace=True
-                        ).sort_values(by="is_positive")
-
-                    shot_save_path = save_dir.joinpath(f"{shot_size}_shot")
-
-                    data_train = data_train_full.groupby(
-                        "is_positive", group_keys=False
-                    ).head(shot_size)
-                    data_val = data_val_full.groupby(
-                        "is_positive", group_keys=False
-                    ).head(shot_size)
-
-                    X_cols = [col for col in data_train_full.columns if "X_" in col]
-                    Y_cols = [col for col in data_train_full.columns if "Y_" in col]
-
-                    classifiers = {
-                        "LogisticRegression": {
-                            "model": LogisticRegression,
-                            "param_grid": {
-                                "C": [0.01, 0.1, 1, 10, 100],
-                                "penalty": ["l1", "l2"],
-                                "solver": ["saga"],
-                                "class_weight": ["balanced"],
-                                "max_iter": [200],
-                                "random_state": [shuffle_seed],
-                            },
-                        },
-                        "RandomForest": {
-                            "model": RandomForestClassifier,
-                            "param_grid": {
-                                "n_estimators": [10, 25, 50, 100, 250],
-                                "max_depth": [2, 5, 10, None],
-                                "class_weight": ["balanced"],
-                                "random_state": [shuffle_seed],
-                            },
-                        },
-                    }
-
-                    X_train = data_train[X_cols]
-                    Y_train = data_train[Y_cols]
-
-                    X_val = data_val[X_cols]
-                    Y_val = data_val[Y_cols]
-
-                    X_test = data_test[X_cols]
-                    Y_test = data_test[Y_cols]
-
-                    for classifier_name, classifier in classifiers.items():
-                        if (
-                            classifier_name == "LogisticRegression"
-                            and task == "chexpert"
-                        ):
-                            continue
-
-                        res, model = grid_search(
-                            classifier["model"],
-                            X_train,
-                            Y_train,
-                            X_val,
-                            Y_val,
-                            X_test,
-                            Y_test,
-                            classifier["param_grid"],
-                            encoder_path.parent.name,
-                            task_type=task_2_value_type[task],
-                        )
-                        # except ValueError as e:
-                        #     print(
-                        #         "valueerror at shot size ",
-                        #         shot_size,
-                        #         " and shuffle seed ",
-                        #         shuffle_seed,
-                        #         " discarding",
-                        #     )
-                        #     continue
-
-                        res["resample_seed"] = shuffle_seed
-                        res["shot_size"] = shot_size
-
-                        results = pd.concat([results, res])
-
-                        classifier_save_dir = shot_save_path.joinpath(
-                            "classifiers",
-                            classifier_name,
-                            f"shuffle_seed_{shuffle_seed}",
-                            f"shot_size_{shot_size}",
-                        )
-                        classifier_save_dir.mkdir(parents=True, exist_ok=True)
-                        with open(
-                            classifier_save_dir.joinpath(f"best_model.pkl"), "wb"
-                        ) as file:
-                            pickle.dump(model["model"], file)
-
-                        with open(
-                            classifier_save_dir.joinpath(f"params.json"), "w"
-                        ) as file:
-                            json.dump(model["params"], file, sort_keys=True, indent=4)
-
-                    if results is not None:
-                        results.to_csv(
-                            shot_save_path.joinpath(
-                                f"stats_shuffle_seed_{shuffle_seed}.csv"
-                            )
-                        )
-
-            save_dir.joinpath("finished_indicator").touch()
+# save_dir.joinpath("finished_indicator").touch()
 # %%
