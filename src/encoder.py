@@ -9,6 +9,78 @@ import numpy as np
 from gensim.models.doc2vec import Doc2Vec
 from tqdm import tqdm
 from behrt import Behrt
+import femr.models.transformer
+import femr.models.tokenizer
+import femr.models.processor
+import datetime
+
+
+class CLMBrEncoder:
+    def __init__(
+        self,
+        model_name: str = "StanfordShahLab/clmbr-t-base",
+        device='cuda',
+    ) -> None:
+
+        self.devie = device
+        # Load tokenizer / batch loader
+        self.tokenizer = femr.models.tokenizer.FEMRTokenizer.from_pretrained(model_name)
+        self.batch_processor = femr.models.processor.FEMRBatchProcessor(self.tokenizer)
+
+        # Load model
+        self.model = femr.models.transformer.FEMRModel.from_pretrained(model_name).to(device)
+
+    def encode(self, dataframe: pd.DataFrame, silent: bool = True):
+
+        data = dataframe[["patient_id", "og_codes", "timestamps", "birth_DATETIME"]]
+
+        representations = []
+        for row in tqdm(data.itertuples(), total=len(data), disable=silent):
+
+            birth_time = [datetime.datetime.strptime(row.birth_DATETIME, "%Y-%m-%d")]
+            birth_code = ["SNOMED/184099003"]
+
+            codes = birth_code + row.og_codes.split(" ")
+
+            time_snippets = row.timestamps.split(" ")
+            timestrings = [
+                " ".join(time_snippets[i : i + 2])
+                for i in range(0, len(time_snippets), 2)
+            ]
+            timestamps = birth_time + list(
+                map(
+                    lambda x: datetime.datetime.strptime(x, "%Y-%m-%d %H:%M:%S"),
+                    timestrings,
+                )
+            )
+            patient = {
+                "patient_id": row.patient_id,
+                "events": [
+                    {
+                        "time": timestamps[i],
+                        "measurements": [{"code": codes[i]}],
+                    }
+                    for i in range(len(codes))
+                ],
+            }
+
+            raw_batch = self.batch_processor.convert_patient(patient, tensor_type="pt")
+            batch = self.batch_processor.collate([raw_batch])
+
+            for key, value in batch['batch'].items():
+                if isinstance(value, torch.Tensor):
+                    batch['batch'][key] = value.to(self.devie)
+
+            for key, value in batch['batch']['transformer'].items():
+                if isinstance(value, torch.Tensor):
+                    batch['batch']['transformer'][key] = value.to(self.devie)
+
+            with torch.no_grad():
+                _, result = self.model(**batch)
+                representations.append(result["representations"][-1].cpu().numpy())
+
+        result_df = pd.DataFrame(representations)
+        return result_df
 
 
 class BertEncoder:
@@ -378,14 +450,21 @@ class CategoricalEncoder:
 if __name__ == "__main__":
 
     # encoder = BertEncoder(root_dir.joinpath("data", "models", "icbert_240", "final"))
-    encoder = CategoricalEncoder_v2()
-    res = encoder.encode(
-        [
-            "d_10_T1404 d_10_I82532 d_10_Z7901 d_10_Z86711 d_10_S0628 d_10_I872 d_10_F329 d_10_E669 d_10_Z6834 d_10_Z590 ",
-            "p_09_5122 d_09_57400 d_09_V6441 d_09_78829 d_09_53081 ",
-            "",
-        ],
+    encoder = CLMBrEncoder(device='cuda')
+
+    data = pd.read_csv(
+        root_dir.joinpath("data", "datasets", "EHRSHOT", "guo_icu", "val.csv")
     )
+
+    res = encoder.encode(data.head(100), silent=False)
+
+    # res = encoder.encode(
+    #     [
+    #         "d_10_T1404 d_10_I82532 d_10_Z7901 d_10_Z86711 d_10_S0628 d_10_I872 d_10_F329 d_10_E669 d_10_Z6834 d_10_Z590 ",
+    #         "p_09_5122 d_09_57400 d_09_V6441 d_09_78829 d_09_53081 ",
+    #         "",
+    #     ],
+    # )
     print(res)
 
 # %%
