@@ -84,7 +84,7 @@ patient_metadata["birth_DATETIME"] = pd.to_datetime(patient_metadata["birth_DATE
 patient_metadata["patient_id"] = patient_metadata["person_id"].astype(int)
 patient_date_of_birth = patient_metadata[["patient_id", "birth_DATETIME"]]
 
-data_icd = data_icd.drop(columns="birth_DATETIME", errors="ignore")
+# data_icd = data_icd.drop(columns="birth_DATETIME", errors="ignore")
 
 data_icd = pd.merge(
     left=data_icd,
@@ -239,8 +239,8 @@ for task in benchmarks_path.iterdir():
         )
 
         icd_codes = " ".join(relevant_icd_data["mimic_code"])[6:].strip()
-        timestamps = ' '.join(relevant_icd_data["start"].astype(str))
-        og_codes = ' '.join(relevant_icd_data["code"])
+        timestamps = " ".join(relevant_icd_data["start"].astype(str))
+        og_codes = " ".join(relevant_icd_data["code"])
         age_ids = " ".join(" ".join(list(relevant_icd_data["age"])).split(" ")[1:])
         pos_ids = make_pos_ids(icd_codes)
         seg_ids = make_seg_ids(icd_codes)
@@ -255,6 +255,12 @@ for task in benchmarks_path.iterdir():
         task_labels.loc[index, "seg_ids_alt"] = seg_ids_alt
 
     task_labels.drop(index=drop_indexes, inplace=True)
+    task_labels = pd.merge(
+        left=task_labels,
+        right=patient_metadata[["patient_id", "birth_DATETIME"]],
+        on="patient_id",
+        how="left",
+    )
 
     for split in splits:
         savepath = root_dir.joinpath("data", "datasets", "EHRSHOT", task.name)
