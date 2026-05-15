@@ -1,6 +1,7 @@
 *.out
 *.sh
 venv
+shap_env
 data/*
 !data/models/
 data/models/*
