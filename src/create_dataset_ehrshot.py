@@ -13,10 +13,22 @@ mimic_vocab_path = root_dir.joinpath("data", "datasets", "mimic_iv_2.2", "vocab.
 mimic_vocab = pd.read_csv(mimic_vocab_path, header=None)
 # %%
 
-other_code = lambda code: "ICD" not in code
-icd09proc = lambda code: "ICD9Proc" in code
-icd10diag = lambda code: "ICDO3" in code
-icd10proc = lambda code: "ICD10PCS" in code
+
+def other_code(code):
+    return "ICD" not in code
+
+
+def icd09proc(code):
+    return "ICD9Proc" in code
+
+
+def icd10diag(code):
+    return "ICDO3" in code
+
+
+def icd10proc(code):
+    return "ICD10PCS" in code
+
 
 code_filter_funks = [
     ("other", other_code),
@@ -199,8 +211,10 @@ def make_seg_ids_alt(icd_codes):
 benchmarks_path = root_dir.joinpath("data", "EHRSHOT_ASSETS", "benchmark")
 
 for task in benchmarks_path.iterdir():
-
     print(task)
+    if task.name in ["new_hyperlipidemia", "guo_readmission", "lab_thrombocytopenia"]:
+        print("skipping")
+        continue
 
     task_label_path = task.joinpath("labeled_patients.csv")
     if not task_label_path.exists():
@@ -228,8 +242,8 @@ for task in benchmarks_path.iterdir():
             relevant_icd_data["visit_id"] != relevant_icd_data["visit_id"].shift()
         )
 
-        relevant_icd_data.loc[admission_change, "mimic_code"] = "[SEP] " + (
-            relevant_icd_data.loc[admission_change, "mimic_code"]
+        relevant_icd_data.loc[admission_change, "mimic_code"] = (
+            "[SEP] " + (relevant_icd_data.loc[admission_change, "mimic_code"])
         )
 
         relevant_icd_data.loc[admission_change, "age"] = (
