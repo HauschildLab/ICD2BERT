@@ -1,6 +1,6 @@
 # %%
-import femr.models.transformer
 import torch
+import femr.models.transformer
 import femr.models.tokenizer
 import femr.models.processor
 import datetime
@@ -18,13 +18,20 @@ model = femr.models.transformer.FEMRModel.from_pretrained(model_name)
 # This patient follows the MEDS schema: https://github.com/Medical-Event-Data-Standard
 # %%
 example_patient = {
-    "patient_id": 30,
+    "patient_id": 33,
     "events": [
         {
             "time": datetime.datetime(2011, 5, 8),
             "measurements": [
                 {"code": "SNOMED/184099003"},
-                # {"code": "Visit/IP"},
+                # {"code": "[UNK]"},
+            ],
+        },
+        {
+            "time": datetime.datetime(2011, 5, 8),
+            "measurements": [
+                {"code": "Visit/IP"},
+                # {"code": "[UNK]"},
             ],
         },
         {
