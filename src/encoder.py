@@ -19,7 +19,7 @@ class CLMBrEncoder:
     def __init__(
         self,
         model_name: str = "StanfordShahLab/clmbr-t-base",
-        device='cuda',
+        device="cuda",
     ) -> None:
 
         self.devie = device
@@ -28,7 +28,9 @@ class CLMBrEncoder:
         self.batch_processor = femr.models.processor.FEMRBatchProcessor(self.tokenizer)
 
         # Load model
-        self.model = femr.models.transformer.FEMRModel.from_pretrained(model_name).to(device)
+        self.model = femr.models.transformer.FEMRModel.from_pretrained(model_name).to(
+            device
+        )
 
     def encode(self, dataframe: pd.DataFrame, silent: bool = True):
 
@@ -42,17 +44,22 @@ class CLMBrEncoder:
 
             codes = birth_code + row.og_codes.split(" ")
 
-            time_snippets = row.timestamps.split(" ")
+            time_snippets = row.timestamps.strip().split(" ")
             timestrings = [
                 " ".join(time_snippets[i : i + 2])
                 for i in range(0, len(time_snippets), 2)
             ]
-            timestamps = birth_time + list(
-                map(
-                    lambda x: datetime.datetime.strptime(x, "%Y-%m-%d %H:%M:%S"),
-                    timestrings,
+            try:
+                timestamps = birth_time + list(
+                    map(
+                        lambda x: datetime.datetime.strptime(x, "%Y-%m-%d %H:%M:%S"),
+                        timestrings,
+                    )
                 )
-            )
+            except ValueError as e:
+                print(f"Error parsing timestamps for patient {row.patient_id}: {e}")
+                print(f"Timestamps: {timestrings}")
+                raise e
             patient = {
                 "patient_id": row.patient_id,
                 "events": [
@@ -67,13 +74,13 @@ class CLMBrEncoder:
             raw_batch = self.batch_processor.convert_patient(patient, tensor_type="pt")
             batch = self.batch_processor.collate([raw_batch])
 
-            for key, value in batch['batch'].items():
+            for key, value in batch["batch"].items():
                 if isinstance(value, torch.Tensor):
-                    batch['batch'][key] = value.to(self.devie)
+                    batch["batch"][key] = value.to(self.devie)
 
-            for key, value in batch['batch']['transformer'].items():
+            for key, value in batch["batch"]["transformer"].items():
                 if isinstance(value, torch.Tensor):
-                    batch['batch']['transformer'][key] = value.to(self.devie)
+                    batch["batch"]["transformer"][key] = value.to(self.devie)
 
             with torch.no_grad():
                 _, result = self.model(**batch)
@@ -97,7 +104,7 @@ class BertEncoder:
         self.bert = BertForMaskedLM.from_pretrained(bert_path).to(self.device)
         self.bert.eval()
         self.tokenizer = BertTokenizer.from_pretrained(
-            bert_path.parent.joinpath("tokenizer")
+            bert_path.parent.joinpath("tokenizer"), use_fast=False
         )
         self.use_cls = use_cls
         self.vocab = set(self.tokenizer.vocab)
@@ -450,7 +457,7 @@ class CategoricalEncoder:
 if __name__ == "__main__":
 
     # encoder = BertEncoder(root_dir.joinpath("data", "models", "icbert_240", "final"))
-    encoder = CLMBrEncoder(device='cuda')
+    encoder = CLMBrEncoder(device="cuda")
 
     data = pd.read_csv(
         root_dir.joinpath("data", "datasets", "EHRSHOT", "guo_icu", "val.csv")
