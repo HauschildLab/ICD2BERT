@@ -313,7 +313,7 @@ for task_name, dfs in beeswarm_bundle.items():
     explanation = make_beeswarm_explanation(
         dfs["shap"], dfs["presence"], min_presence=5
     )
-    shap.plots.beeswarm(explanation, show=False)
+    shap.plots.beeswarm(explanation, show=False, log_scale=True)
     plt.title(f"{task_name.capitalize()} - Top 10 ICD Codes")
     plt.tight_layout()
     plt.savefig(
