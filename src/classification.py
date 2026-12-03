@@ -27,7 +27,6 @@ import json
 
 # %%
 if __name__ == "__main__":
-
     parser = argparse.ArgumentParser(description="Classification Dispatcher")
     parser.add_argument(
         "--dataset",
@@ -129,7 +128,9 @@ if __name__ == "__main__":
         data_val = data_test.rename(columns={"X_W": "W"})
         data_test = data_test.rename(columns={"X_W": "W"})
 
-    X_cols = [col for col in data_train_default.columns if "X_" in col]
+    X_cols = [
+        col for col in data_train_default.columns if ("X_" in col) or ("RISK" in col)
+    ]
 
     Y_cols = task_cols
 
@@ -180,7 +181,6 @@ if __name__ == "__main__":
     Y_test = data_test[Y_cols]
 
     for classifier_name, classifier in classifiers.items():
-
         print(classifier_name)
 
         res, model = grid_search(
@@ -206,11 +206,11 @@ if __name__ == "__main__":
             f"resample_seed_{resample_seed}",
         )
         classifier_save_dir.mkdir(parents=True, exist_ok=True)
-        if args.dataset != "ki_thrust" or classifier_name != "RandomForest":
-            with open(classifier_save_dir.joinpath(f"best_model.pkl"), "wb") as file:
+        if True:  # args.dataset != "ki_thrust" or classifier_name != "RandomForest":
+            with open(classifier_save_dir.joinpath("best_model.pkl"), "wb") as file:
                 pickle.dump(model["model"], file)
 
-        with open(classifier_save_dir.joinpath(f"params.json"), "w") as file:
+        with open(classifier_save_dir.joinpath("params.json"), "w") as file:
             json.dump(model["params"], file, sort_keys=True, indent=4)
 
     encoding_save_dir.mkdir(parents=True, exist_ok=True)
