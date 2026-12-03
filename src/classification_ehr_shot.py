@@ -222,14 +222,13 @@ def grid_search(
         position=4,
         leave=False,
     ):
-
         if (
             task_type == task_types.MULTILABEL.value
             and base_model == LogisticRegression
         ):
             model = MultiOutputClassifier(base_model(**params), n_jobs=n_jobs)
         else:
-            model = base_model(n_jobs=n_jobs, **params)
+            model = MultiOutputClassifier(base_model(n_jobs=1, **params), n_jobs=n_jobs)
 
         model = model.fit(X_train, Y_train)
         # except ValueError as e:
@@ -310,7 +309,6 @@ def grid_search(
 
 # %%
 if __name__ == "__main__":
-
     task_2_name: Dict[str, str] = {
         # Operational outcomes
         "guo_los": "Long LOS",
