@@ -417,7 +417,6 @@ thrust_results.drop(columns=["evaluation dataset"]).to_latex(
 )
 
 thrust_results.drop(columns=["evaluation dataset"])
-
 # %% ablation table
 
 
@@ -434,7 +433,11 @@ mimic_ablation = table_decon[
     & table_decon["dataset_variation"].apply(is_ablation)
 ]
 
-full_model = table_decon.loc[8, :].to_frame().T
+full_model_index = (
+    (table_decon["dataset_variation"] == "mimic_iv_2.2_full")
+    & (table_decon["encoder"] == "bert_240")
+).idxmax()
+full_model = table_decon.loc[full_model_index, :].to_frame().T
 # add full model row to ablation table
 mimic_ablation = pd.concat([mimic_ablation, full_model], axis=0, ignore_index=True)
 
