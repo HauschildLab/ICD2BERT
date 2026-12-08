@@ -1,0 +1,50 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite both the software and the accompanying article."
+title: "ICD2BERT: ICD BERT encodings for clinical outcome prediction on routine health insurance data"
+abstract: >-
+  Code for pretraining and evaluating ICD2BERT, a standard BERT model pretrained on
+  ICD code sequences without domain-specific architectural modifications, together
+  with the Med-BERT, BEHRT, Pat2Vec, CLMBR and categorical baselines it is compared
+  against on the MIMIC-IV, EHRSHOT and KI-THRUST datasets.
+type: software
+license: MIT
+version: 1.0.0
+date-released: "2026-12-08"
+repository-code: "https://github.com/HauschildLab/ICD2BERT"
+url: "https://huggingface.co/PredLMed/ICD2BERT"
+keywords:
+  - ICD codes
+  - electronic health records
+  - BERT
+  - transformer
+  - clinical outcome prediction
+  - representation learning
+authors:
+  - family-names: Harriehausen
+    given-names: Jonas
+    affiliation: "Department for Predictive Deep Learning for Medicine and Healthcare, Justus Liebig University Giessen, Giessen, Germany"
+    # orcid: "https://orcid.org/0000-0000-0000-0000"
+  - family-names: Maurer
+    given-names: Miriam Cindy
+    affiliation: "Department of Medical Informatics, University Medical Center Goettingen, Goettingen, Germany"
+  - family-names: Metsch
+    given-names: Jacqueline Michelle
+    affiliation: "Department for Predictive Deep Learning for Medicine and Healthcare, Justus Liebig University Giessen, Giessen, Germany"
+  - family-names: Ritter
+    given-names: Zully
+    affiliation: "Department of Medical Informatics, University Medical Center Goettingen, Goettingen, Germany"
+  - family-names: Weller
+    given-names: Lisa
+    affiliation: "aQua Institute for Applied Quality Improvement and Research in Health Care, Goettingen, Germany"
+  - family-names: Pollmann
+    given-names: Thorsten
+    affiliation: "aQua Institute for Applied Quality Improvement and Research in Health Care, Goettingen, Germany"
+  - family-names: Kretzler
+    given-names: Matthias
+    affiliation: "BKK Dachverband, Berlin, Germany"
+  - family-names: Grobe
+    given-names: Thomas
+    affiliation: "aQua Institute for Applied Quality Improvement and Research in Health Care, Goettingen, Germany"
+  - family-names: Hauschild
+    given-names: Anne-Christin
+    affiliation: "Department for Predictive Deep Learning for Medicine and Healthcare, Justus Liebig University Giessen, Giessen, Germany"

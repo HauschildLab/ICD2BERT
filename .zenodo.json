@@ -1,0 +1,67 @@
+{
+  "title": "ICD2BERT: ICD BERT encodings for clinical outcome prediction on routine health insurance data",
+  "description": "Code for pretraining and evaluating ICD2BERT, a standard BERT model pretrained on ICD code sequences without domain-specific architectural modifications, together with the Med-BERT, BEHRT, Pat2Vec, CLMBR and categorical baselines it is compared against on the MIMIC-IV, EHRSHOT and KI-THRUST datasets. Accompanies the article of the same name. No patient data is included in this repository.",
+  "upload_type": "software",
+  "license": "mit",
+  "access_right": "open",
+  "keywords": [
+    "ICD codes",
+    "electronic health records",
+    "BERT",
+    "transformer",
+    "clinical outcome prediction",
+    "representation learning",
+    "MIMIC-IV",
+    "EHRSHOT"
+  ],
+  "creators": [
+    {
+      "name": "Harriehausen, Jonas",
+      "affiliation": "Justus Liebig University Giessen, Giessen, Germany"
+    },
+    {
+      "name": "Maurer, Miriam Cindy",
+      "affiliation": "University Medical Center Goettingen, Goettingen, Germany"
+    },
+    {
+      "name": "Metsch, Jacqueline Michelle",
+      "affiliation": "Justus Liebig University Giessen, Giessen, Germany"
+    },
+    {
+      "name": "Ritter, Zully",
+      "affiliation": "University Medical Center Goettingen, Goettingen, Germany"
+    },
+    {
+      "name": "Weller, Lisa",
+      "affiliation": "aQua Institute for Applied Quality Improvement and Research in Health Care, Goettingen, Germany"
+    },
+    {
+      "name": "Pollmann, Thorsten",
+      "affiliation": "aQua Institute for Applied Quality Improvement and Research in Health Care, Goettingen, Germany"
+    },
+    {
+      "name": "Kretzler, Matthias",
+      "affiliation": "BKK Dachverband, Berlin, Germany"
+    },
+    {
+      "name": "Grobe, Thomas",
+      "affiliation": "aQua Institute for Applied Quality Improvement and Research in Health Care, Goettingen, Germany"
+    },
+    {
+      "name": "Hauschild, Anne-Christin",
+      "affiliation": "Justus Liebig University Giessen, Giessen, Germany"
+    }
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://huggingface.co/PredLMed/ICD2BERT",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ],
+  "grants": [
+    {
+      "id": "10.13039/501100001659::567400630"
+    }
+  ]
+}
