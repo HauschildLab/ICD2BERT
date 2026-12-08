@@ -288,15 +288,84 @@ table: pd.DataFrame = None
 for task in results_table["task"].unique():
     task_table = results_table[results_table["task"] == task].copy()
     task_table[task] = task_table["display"]
+    task_table[f"{task}__mean"] = task_table["mean"]
+    task_table[f"{task}__std"] = task_table["std"]
 
-    table = pd.concat([table, task_table[[task]]], axis=1)
+    table = pd.concat(
+        [table, task_table[[task, f"{task}__mean", f"{task}__std"]]], axis=1
+    )
+
+
+# %% automatic formatting / bolding of the best score per task
+
+
+RESULT_COLS = ["training dataset", "model type", "dimensionality"]
+TASK_COLS = ["future_disease", "mortality", "rehospitalization"]
+STAT_COLS = [f"{t}__{s}" for t in TASK_COLS for s in ("mean", "std")]
+
+
+def bold_best(
+    df: pd.DataFrame,
+    task_cols=TASK_COLS,
+    decimals: int = 2,
+    higher_is_better: bool = True,
+) -> pd.DataFrame:
+    """Rebuild the "mean (std)" cells and bold the best row(s) per task column.
+
+    The comparison uses the means rounded to `decimals`, so every row that
+    displays the best value is bolded (ties included) and the typesetting can
+    never disagree with the numbers printed next to it.
+    """
+    out = df.copy()
+    for task in task_cols:
+        means = pd.to_numeric(out[f"{task}__mean"], errors="coerce").round(decimals)
+        stds = pd.to_numeric(out[f"{task}__std"], errors="coerce").round(decimals)
+        if means.notna().sum() == 0:
+            continue
+        best = means.max() if higher_is_better else means.min()
+        cells = []
+        for mean, std in zip(means, stds):
+            if pd.isna(mean):
+                cells.append("")
+                continue
+            std_str = "" if pd.isna(std) else f" ({std:.{decimals}f})"
+            cell = f"{mean:.{decimals}f}{std_str}"
+            cells.append(f"\\textbf{{{cell}}}" if mean == best else cell)
+        out[task] = cells
+    return out
+
+
+def write_results_table(
+    df: pd.DataFrame,
+    path: str,
+    columns=None,
+    task_cols=TASK_COLS,
+    decimals: int = 2,
+) -> pd.DataFrame:
+    """Bold the best score per task, then write the LaTeX table to `path`."""
+    columns = list(columns) if columns is not None else RESULT_COLS + list(task_cols)
+    printable = bold_best(df, task_cols=task_cols, decimals=decimals)[columns]
+    printable.to_latex(
+        path,
+        index=False,
+        sparsify=False,
+        # escape=False so the \textbf{} survives; the column names are the only
+        # cells that could need escaping, so they are escaped by hand.
+        escape=False,
+        header=[col.replace("_", r"\_") for col in columns],
+    )
+    return printable
 
 # %%
 
 
 def encoder_name_to_stats(name: str) -> dict:
     res = {}
-    if "240" in name or name == "categorical" or name == "bert_base":
+    # the categorical encoder has one entry per clinical ICD category: 241 for
+    # the ICD-10 diagnosis variant, 640 once ICD-9 and procedure codes are added
+    if name == "categorical":
+        res["dimensionality"] = 241
+    elif "240" in name or name == "bert_base":
         res["dimensionality"] = 240
     elif "768" in name or name == "CLMBR":
         res["dimensionality"] = 768
@@ -321,7 +390,7 @@ def encoder_name_to_stats(name: str) -> dict:
         res["model type"] = "Categorical"
 
     if "ki-thrust" in name or "ki_thrust" in name:
-        res["training dataset"] = "Ki-Thrust"
+        res["training dataset"] = "KI-THRUST"
     elif name == "pat2vec_base":
         res["training dataset"] = "Pat2Vec"
     elif name == "CLMBR":
@@ -356,24 +425,15 @@ mimic_results = table_decon[
 mimic_results = mimic_results[mimic_results["encoder"] != "bert_base"]
 
 mimic_results = mimic_results[
-    [
-        "training dataset",
-        "evaluation dataset",
-        "model type",
-        "dimensionality",
-        "future_disease",
-        "mortality",
-        "rehospitalization",
-    ]
+    ["training dataset", "evaluation dataset", "model type", "dimensionality"]
+    + TASK_COLS
+    + STAT_COLS
 ].sort_values(by=["model type", "dimensionality", "training dataset"])
 
-mimic_results.drop(columns=["evaluation dataset"]).to_latex(
+write_results_table(
+    mimic_results,
     f"{figures_path}/mimic_results_table_{eval_stat}_{eval_model}.tex",
-    index=False,
-    sparsify=False,
-    escape=True,
 )
-mimic_results.drop(columns=["evaluation dataset"])
 # %% ki thrust table
 
 thrust_results = table_decon[
@@ -397,26 +457,15 @@ for encoder in remove_encoders:
 
 
 thrust_results = thrust_results[
-    [
-        "training dataset",
-        "evaluation dataset",
-        "model type",
-        # "encoder",
-        "dimensionality",
-        "future_disease",
-        "mortality",
-        "rehospitalization",
-    ]
+    ["training dataset", "evaluation dataset", "model type", "dimensionality"]
+    + TASK_COLS
+    + STAT_COLS
 ].sort_values(by=["model type", "dimensionality", "training dataset"])
 
-thrust_results.drop(columns=["evaluation dataset"]).to_latex(
+write_results_table(
+    thrust_results,
     f"{figures_path}/ki_thrust_results_table_{eval_stat}_{eval_model}.tex",
-    index=False,
-    sparsify=False,
-    escape=True,
 )
-
-thrust_results.drop(columns=["evaluation dataset"])
 # %% ablation table
 
 
@@ -550,10 +599,10 @@ code_type_counts = np.zeros((3, 5), dtype=int)
 code_type_counts = pd.DataFrame(
     code_type_counts,
     columns=pd.MultiIndex.from_tuples(code_type_columns),
-    index=["MIMIC", "KI-Thrust", "EHRSHOT"],
+    index=["MIMIC", "KI-THRUST", "EHRSHOT"],
 )
 code_type_counts.loc["MIMIC", :] = [1031021, 104466, 1851996, 277120, 0]
-code_type_counts.loc["KI-Thrust", :] = [44020813, 0, 0, 0, 0]
+code_type_counts.loc["KI-THRUST", :] = [44020813, 0, 0, 0, 0]
 code_type_counts.loc["EHRSHOT", :] = [767, 19759, 0, 8468, 41632643]
 
 code_type_precents = code_type_counts.div(code_type_counts.sum(axis=1), axis=0) * 100
@@ -562,8 +611,26 @@ code_type_precents
 row_totals = code_type_counts.sum(axis=1)
 percentages = code_type_counts.div(row_totals, axis=0) * 100
 
+
+def format_percent(value: float, decimals: int = 2, significant: int = 2) -> str:
+    """Format a percentage without rounding a non-zero share down to "0.00".
+
+    Shares are printed with `decimals` decimals, except where that would hide a
+    present-but-rare code type (e.g. the 767 ICD-10 diagnosis codes in EHRSHOT),
+    in which case `significant` significant digits are used instead.
+    """
+    if value == 0:
+        return "0.00"
+    if round(value, decimals) == 0:
+        return f"{value:.{significant}g}"
+    return f"{value:.{decimals}f}"
+
+
 formatted = (
-    code_type_counts.astype(str) + " (" + percentages.round(2).astype(str) + "%)"
+    code_type_counts.map(lambda count: f"{count:,}")
+    + " ("
+    + percentages.map(format_percent)
+    + r"\%)"
 )
 formatted.T.to_latex(
     f"{figures_path}/code_type_counts.tex",
@@ -577,7 +644,7 @@ formatted.T
 # %%
 total_counts = {
     "MIMIC": code_type_counts.loc["MIMIC"].sum(),
-    "KI-Thrust": code_type_counts.loc["KI-Thrust"].sum(),
+    "KI-THRUST": code_type_counts.loc["KI-THRUST"].sum(),
     "EHRSHOT": code_type_counts.loc["EHRSHOT"].sum(),
 }
 
